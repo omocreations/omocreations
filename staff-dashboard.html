@@ -185,6 +185,7 @@
       .welcome-banner { flex-direction: column; text-align: center; } .points-display { text-align: center; }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -288,7 +289,36 @@
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, doc, getDoc, collection, query, where, orderBy, limit, onSnapshot, addDoc, updateDoc, serverTimestamp, increment, writeBatch, arrayUnion, getDocs } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-  const firebaseConfig = { apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI", authDomain: "fashion-46e5d.firebaseapp.com", projectId: "fashion-46e5d", storageBucket: "fashion-46e5d.firebasestorage.app", messagingSenderId: "408062284317", appId: "1:408062284317:web:eb905bce68926c10a0ecf4" };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
   const app = initializeApp(firebaseConfig); const auth = getAuth(app); const db = getFirestore(app);
 
   let currentUser = null, userData = null, globalPointValue = 500, unsubscribes = [], selectedLeaveDays = 1;
@@ -551,5 +581,7 @@
   document.getElementById('logoutBtn').addEventListener('click', async () => { await signOut(auth); window.location.href = 'auth.html'; });
   window.addEventListener('beforeunload', cleanup);
 </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

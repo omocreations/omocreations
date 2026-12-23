@@ -216,6 +216,7 @@
       .content-wrapper { padding: 12px 8px; }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -259,7 +260,7 @@
     <div class="content-wrapper">
       <div class="stats-grid">
         <div class="stat-card"><div class="stat-header"><span>Total Store Items</span><div class="stat-icon"><i class="fas fa-boxes"></i></div></div><div class="stat-value" id="totalStoreItems">0</div><div class="stat-sub" id="totalCategories">0 categories</div></div>
-        <div class="stat-card"><div class="stat-header"><span>Total Units</span><div class="stat-icon"><i class="fas fa-cubes"></i></div></div><div class="stat-value" id="totalUnits">0</div><div class="stat-sub" id="borrowedUnits">0 borrowed from inventory</div></div>
+        <div class="stat-card"><div class="stat-header"><span>Total Units</span><div class="stat-icon"><i class="fas fa-cubes"></i></div></div><div class="stat-value" id="totalUnits">0</div><div class="stat-sub" id="borrowedUnits">0 supplied from Inventory</div></div>
         <div class="stat-card value-locked" id="totalStoreValueCard"><div class="stat-header"><span>Store Value</span><div class="stat-icon"><i class="fas fa-naira-sign"></i></div></div><div class="stat-value" id="totalStoreValue">₦••••••</div><div class="value-hint" onclick="revealStoreValue()"><i class="fas fa-lock"></i> Tap to unlock with PIN</div></div>
         <div class="stat-card"><div class="stat-header"><span>Pending Incoming</span><div class="stat-icon"><i class="fas fa-truck-loading"></i></div></div><div class="stat-value" id="pendingIncoming">0</div><div class="stat-sub" id="pendingPieces">0 pieces waiting</div></div>
       </div>
@@ -307,7 +308,7 @@
       <div id="movementsPanel" class="page-view">
         <div class="filter-bar">
           <div class="search-wrapper"><i class="fas fa-search"></i><input type="text" class="search-input" id="movementSearchInput" placeholder="Search by item name or reference..."></div>
-          <select class="filter-select" id="movementTypeFilter"><option value="all">All Movements</option><option value="wholesale_sale">Wholesale Sales</option><option value="inventory_to_store_sale">Borrowed from Inventory</option><option value="return_restock">Return Restock</option><option value="return_damaged">Return Damaged</option><option value="incoming_transfer">Incoming Transfer</option></select>
+          <select class="filter-select" id="movementTypeFilter"><option value="all">All Movements</option><option value="wholesale_sale">Wholesale Sales</option><option value="wholesale_inventory_supply">Wholesale supplied from Inventory</option><option value="return_restock">Return Restock</option><option value="return_damaged">Return Damaged</option><option value="incoming_transfer">Incoming Transfer</option><option value="purchase_received_store">Supplier Purchases</option></select>
         </div>
         <div class="panel">
           <div class="panel-header"><h3><i class="fas fa-exchange-alt"></i> Stock Movement History</h3><button class="btn btn-outline btn-sm" onclick="refreshStore()"><i class="fas fa-sync-alt"></i> Refresh</button></div>
@@ -318,7 +319,7 @@
       <div id="historyPanel" class="page-view">
         <div class="panel">
           <div class="panel-header"><h3><i class="fas fa-history"></i> Wholesale Sales History</h3></div>
-          <div class="table-wrapper"><table class="data-table"><thead><tr><th>Date</th><th>Receipt #</th><th>Customer</th><th>Pack Size</th><th>Items</th><th>Total Pieces</th><th>Total Amount</th><th>Payment</th><th>Borrowed</th><th>Attendant</th><th>Actions</th></tr></thead><tbody id="wholesaleHistoryTable"><tr><td colspan="11"><div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading...</p></div></td></tr></tbody></table></div>
+          <div class="table-wrapper"><table class="data-table"><thead><tr><th>Date</th><th>Receipt #</th><th>Customer</th><th>Pack Size</th><th>Items</th><th>Total Pieces</th><th>Total Amount</th><th>Payment</th><th>Inventory Supplied</th><th>Attendant</th><th>Actions</th></tr></thead><tbody id="wholesaleHistoryTable"><tr><td colspan="11"><div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading...</p></div></td></tr></tbody></table></div>
         </div>
       </div>
     </div>
@@ -335,16 +336,39 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
     import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-    import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, deleteDoc, setDoc, increment, writeBatch, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, deleteDoc, setDoc, increment, writeBatch, enableIndexedDbPersistence, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createAccountingTransactionId, accountingTransactionDocument, linkAccountingMovement, calculateWeightedAverageCost } from './accounting-core.js';
 
-    const firebaseConfig = {
-      apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-      authDomain: "fashion-46e5d.firebaseapp.com",
-      projectId: "fashion-46e5d",
-      storageBucket: "fashion-46e5d.firebasestorage.app",
-      messagingSenderId: "408062284317",
-      appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-    };
+    const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
@@ -438,7 +462,52 @@
 
     window.revealStoreValue = function() { if (storeValueRevealed) return; if (isAdmin()) { storeValueRevealed = true; updateStoreValueDisplay(); logAudit('reveal_store_value', 'Admin auto-revealed store value'); return; } showPinModal('Unlock Store Value', 'view total store value', function() { storeValueRevealed = true; updateStoreValueDisplay(); showToast('Store value unlocked', 'success'); }, 'admin'); };
 
-    function buildSidebar() {
+    function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
       var nav = document.getElementById('sidebarNav'); if (!nav) return;
       var dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
       var html = '<div class="nav-section"><div class="nav-section-title">OVERVIEW</div>' +
@@ -461,6 +530,17 @@
         logoutBtn.addEventListener('click', async function() { try { await logAudit('logout', 'User logged out from store'); } catch (e) {} await signOut(auth); window.location.href = 'auth.html'; });
       }
     }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'store.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
 
     async function loadCategories() {
       try {
@@ -485,9 +565,21 @@
       });
     }
 
+    function getStoreItemTotal(item) {
+      return item && item.inventoryItemType === 'measured'
+        ? safeNumber(item.yardQty, 0) + safeNumber(item.bundleQty, 0)
+        : safeNumber(item && item.unitQty, 0);
+    }
     function getStoreItemStatus(item) {
-      if ((item.unitQty || 0) === 0) return 'out_of_stock';
-      if ((item.unitQty || 0) <= (item.threshold || 5)) return 'low';
+      if (item && item.inventoryItemType === 'measured') {
+        var yard = safeNumber(item.yardQty, 0), bundle = safeNumber(item.bundleQty, 0), threshold = item.threshold || 5;
+        if (yard === 0 && bundle === 0) return 'out_of_stock';
+        if ((yard > 0 && yard > threshold) || (bundle > 0 && bundle > threshold)) return 'available';
+        return 'low';
+      }
+      var qty = getStoreItemTotal(item);
+      if (qty === 0) return 'out_of_stock';
+      if (qty <= (item.threshold || 5)) return 'low';
       return 'available';
     }
 
@@ -495,7 +587,7 @@
       var card = document.getElementById('totalStoreValueCard'), valEl = document.getElementById('totalStoreValue');
       if (storeValueRevealed && card && valEl) {
         card.classList.remove('value-locked');
-        var totalValue = storeItems.reduce(function(s, i) { return s + (i.unitQty || 0) * (i.unitCost || 0); }, 0);
+        var totalValue = storeItems.reduce(function(s, i) { return s + (i.inventoryItemType === 'measured' ? (safeNumber(i.yardQty, 0) * safeNumber(i.yardCost, i.unitCost || 0) + safeNumber(i.bundleQty, 0) * safeNumber(i.bundleCost, 0)) : (i.unitQty || 0) * (i.unitCost || 0)); }, 0);
         valEl.textContent = formatCurrency(totalValue);
         valEl.style.filter = 'none';
         var hint = card.querySelector('.value-hint'); if (hint) hint.style.display = 'none';
@@ -514,9 +606,12 @@
       var uniqueCategories = new Set(storeItems.map(function(i) { return i.category || 'other'; }));
       document.getElementById('totalStoreItems').textContent = storeItems.length;
       document.getElementById('totalCategories').textContent = uniqueCategories.size + ' categories';
-      document.getElementById('totalUnits').textContent = storeItems.reduce(function(s, i) { return s + (i.unitQty || 0); }, 0).toLocaleString();
-      var borrowedTotal = stockMovements.filter(function(m) { return m.movementType === 'inventory_to_store_sale'; }).reduce(function(s, m) { return s + Math.abs(safeNumber(m.change && m.change.unit, 0)); }, 0);
-      document.getElementById('borrowedUnits').textContent = borrowedTotal + ' borrowed from inventory';
+      var standardUnits = storeItems.reduce(function(s, i) { return s + (i.inventoryItemType === 'measured' ? 0 : safeNumber(i.unitQty, 0)); }, 0);
+      var measuredYards = storeItems.reduce(function(s, i) { return s + (i.inventoryItemType === 'measured' ? safeNumber(i.yardQty, 0) : 0); }, 0);
+      var measuredBundles = storeItems.reduce(function(s, i) { return s + (i.inventoryItemType === 'measured' ? safeNumber(i.bundleQty, 0) : 0); }, 0);
+      document.getElementById('totalUnits').textContent = standardUnits.toLocaleString() + (measuredYards || measuredBundles ? ' · ' + measuredYards.toLocaleString() + ' yd · ' + measuredBundles.toLocaleString() + ' bundles' : '');
+      var borrowedTotal = stockMovements.filter(function(m) { return (m.movementType === 'inventory_to_store_sale' || m.movementType === 'wholesale_inventory_supply'); }).reduce(function(s, m) { return s + Math.abs(safeNumber(m.change && m.change.unit, 0)); }, 0);
+      document.getElementById('borrowedUnits').textContent = borrowedTotal + ' supplied from Inventory for wholesale';
 
       updateStoreValueDisplay();
 
@@ -529,14 +624,23 @@
       tbody.innerHTML = filtered.map(function(item) {
         var st = getStoreItemStatus(item);
         var sb = st === 'available' ? 'success' : st === 'low' ? 'warning' : 'danger';
-        var totalValue = (item.unitQty || 0) * (item.unitCost || 0);
+        var measured = item.inventoryItemType === 'measured';
+        var totalValue = measured
+          ? safeNumber(item.yardQty, 0) * safeNumber(item.yardCost, item.unitCost || 0) + safeNumber(item.bundleQty, 0) * safeNumber(item.bundleCost, 0)
+          : (item.unitQty || 0) * (item.unitCost || 0);
+        var quantityDisplay = measured
+          ? '<div><strong>' + safeNumber(item.yardQty, 0).toLocaleString() + '</strong> yards</div><div><strong>' + safeNumber(item.bundleQty, 0).toLocaleString() + '</strong> bundles</div>'
+          : (item.unitQty || 0).toLocaleString();
+        var costDisplay = measured
+          ? '<div>Yard: ' + formatCurrency(safeNumber(item.yardCost, item.unitCost || 0)) + '</div><div>Bundle: ' + formatCurrency(safeNumber(item.bundleCost, 0)) + '</div>'
+          : formatCurrency(item.unitCost || 0);
         var linkedDisplay = item.linkedInventoryId ? '<span class="badge badge-info">🔗 ' + (item.linkedInventoryName || 'Linked') + '</span>' : '<span style="color:var(--gray);font-size:0.7rem;">—</span>';
-        return '<tr><td><strong>' + (item.name || '-') + '</strong></td><td><span class="badge badge-purple">' + (item.category || '-') + '</span></td><td><span class="badge badge-info">' + (item.inventoryItemType || 'general').replace(/_/g, ' ') + '</span></td><td>' + linkedDisplay + '</td><td style="font-weight:600;">' + (item.unitQty || 0).toLocaleString() + '</td><td>' + formatCurrency(item.unitCost || 0) + '</td><td style="font-weight:600;">' + formatCurrency(totalValue) + '</td><td><span class="badge badge-' + sb + '">' + st.replace(/_/g, ' ') + '</span></td><td><div style="display:flex;gap:4px;flex-wrap:wrap;"><button class="btn btn-sm btn-success" onclick="openRestockModal(\'' + item.id + '\')"><i class="fas fa-boxes"></i> Restock</button><button class="btn btn-sm btn-outline" onclick="openEditStoreItem(\'' + item.id + '\')"><i class="fas fa-edit"></i></button>' + (isAdmin() ? '<button class="btn btn-sm btn-danger" onclick="deleteStoreItem(\'' + item.id + '\')"><i class="fas fa-trash"></i></button>' : '') + '</div></td></tr>';
+        return '<tr><td><strong>' + (item.name || '-') + '</strong></td><td><span class="badge badge-purple">' + (item.category || '-') + '</span></td><td><span class="badge badge-info">' + (item.inventoryItemType || 'general').replace(/_/g, ' ') + '</span></td><td>' + linkedDisplay + '</td><td style="font-weight:600;">' + quantityDisplay + '</td><td>' + costDisplay + '</td><td style="font-weight:600;">' + formatCurrency(totalValue) + '</td><td><span class="badge badge-' + sb + '">' + st.replace(/_/g, ' ') + '</span></td><td><div style="display:flex;gap:4px;flex-wrap:wrap;"><button class="btn btn-sm btn-success" onclick="openRestockModal(' + "'" + item.id + "'" + ')"><i class="fas fa-boxes"></i> Restock</button><button class="btn btn-sm btn-outline" onclick="openEditStoreItem(' + "'" + item.id + "'" + ')"><i class="fas fa-edit"></i></button>' + (isAdmin() ? '<button class="btn btn-sm btn-danger" onclick="deleteStoreItem(' + "'" + item.id + "'" + ')"><i class="fas fa-trash"></i></button>' : '') + '</div></td></tr>';
       }).join('');
     }
 
-    function getMovementLabel(type) { var labels = { 'wholesale_sale': '🏷️ Wholesale Sale', 'inventory_to_store_sale': '📦 Borrowed from Inventory', 'return_restock': '↩️ Return Restock', 'return_damaged': '⚠️ Return Damaged', 'incoming_transfer': '📥 Incoming Transfer', 'sale': '💰 Regular Sale' }; return labels[type] || type.replace(/_/g, ' '); }
-    function getMovementBadge(type) { if (type === 'return_restock') return 'badge-success'; if (type === 'return_damaged') return 'badge-danger'; if (type === 'inventory_to_store_sale') return 'badge-warning'; if (type === 'wholesale_sale') return 'badge-info'; if (type === 'incoming_transfer') return 'badge-purple'; return 'badge-info'; }
+    function getMovementLabel(type) { var labels = { 'wholesale_sale': '🏷️ Wholesale Sale', 'inventory_to_store_sale': '📦 Inventory supplied', 'wholesale_inventory_supply': '📦 Wholesale supplied from Inventory', 'return_restock': '↩️ Return Restock', 'return_damaged': '⚠️ Return Damaged', 'incoming_transfer': '📥 Incoming Transfer', 'purchase_received_store': '📥 Supplier Purchase', 'sale': '💰 Regular Sale' }; return labels[type] || type.replace(/_/g, ' '); }
+    function getMovementBadge(type) { if (type === 'return_restock') return 'badge-success'; if (type === 'return_damaged') return 'badge-danger'; if (type === 'inventory_to_store_sale') return 'badge-warning'; if (type === 'wholesale_inventory_supply') return 'badge-info'; if (type === 'wholesale_sale') return 'badge-info'; if (type === 'incoming_transfer') return 'badge-purple'; if (type === 'purchase_received_store') return 'badge-purchase'; return 'badge-info'; }
 
     function renderStockMovements() {
       var tbody = document.getElementById('movementsTable');
@@ -557,7 +661,7 @@
           changeText = parts.join(', ') || '-';
         }
         var conditionBadge = m.condition ? ' <span class="badge badge-' + (m.condition === 'resellable' ? 'success' : 'danger') + '" style="font-size:0.6rem;">' + m.condition + '</span>' : '';
-        var rowClass = (m.movementType === 'inventory_to_store_sale') ? 'row-borrow' : (m.movementType && m.movementType.indexOf('return') !== -1 ? 'row-return' : '');
+        var rowClass = (m.movementType === 'inventory_to_store_sale' || m.movementType === 'wholesale_inventory_supply') ? 'row-borrow' : (m.movementType && m.movementType.indexOf('return') !== -1 ? 'row-return' : '');
         return '<tr class="' + rowClass + '"><td>' + formatDateTime(m.performedAt) + '</td><td><strong>' + (m.itemName || '-') + '</strong></td><td><span class="badge ' + getMovementBadge(m.movementType) + '">' + getMovementLabel(m.movementType) + '</span></td><td style="font-size:0.8rem;">' + changeText + '</td><td style="font-size:0.8rem;">' + (m.reference || '-') + '</td><td>' + (m.performedByName || '-') + '</td><td>' + (conditionBadge || '<span class="badge badge-info">—</span>') + '</td></tr>';
       }).join('');
     }
@@ -569,7 +673,7 @@
       var pending = incomingItems.filter(function(i) { return i.status === 'pending'; });
 
       document.getElementById('pendingIncoming').textContent = pending.length;
-      var pendingPieces = pending.reduce(function(s, r) { return s + (r.totalPieces || 0); }, 0);
+      var pendingPieces = pending.reduce(function(s, r) { return s + (r.inventoryItemType === 'measured' ? 0 : (r.totalPieces || 0)); }, 0);
       document.getElementById('pendingPieces').textContent = pendingPieces + ' pieces waiting';
 
       // Update tab badge
@@ -609,7 +713,7 @@
         var splitHint = '';
         if (type === 'fashion') splitHint = '<div class="ic-info">Will ask you to split ' + totalQty + ' into <strong>Unit / ½ / ¼</strong></div>';
         else if (type === 'pack_bundle') splitHint = '<div class="ic-info">Will ask you to split ' + totalQty + ' into <strong>Pieces / Packs</strong></div>';
-        else if (type === 'measured') splitHint = '<div class="ic-info">Will ask you to split ' + totalQty + ' into <strong>Yards / Bundles</strong></div>';
+        else if (type === 'measured') splitHint = '<div class="ic-info">Enter <strong>Yard and Bundle</strong> quantities independently; no conversion is applied.</div>';
         else splitHint = '<div class="ic-info">Will add <strong>' + totalQty + '</strong> units directly</div>';
 
         return '<div class="incoming-card">' +
@@ -619,7 +723,7 @@
               '<div class="ic-meta">' +
                 '<span class="badge ' + typeBadge + '">' + typeLabel + '</span>' +
                 source +
-                '<span class="badge badge-info">' + totalQty + ' units received</span>' +
+                '<span class="badge badge-info">' + (type === 'measured' ? 'Yard / Bundle counts pending' : totalQty + ' units received') + '</span>' +
               '</div>' +
             '</div>' +
             '<div style="text-align:right;font-size:0.75rem;color:var(--gray);">' +
@@ -655,7 +759,7 @@
       var linkOptions = '<option value="__new__">➕ Create New Inventory Item</option>';
       sameTypeItems.forEach(function(it) {
         var selected = (inc.targetInventoryId && inc.targetInventoryId === it.id) ? ' selected' : '';
-        linkOptions += '<option value="' + it.id + '" data-name="' + (it.name || '') + '" data-category="' + (it.category || 'other') + '" data-unitprice="' + safeNumber(it.unitPrice, 0) + '" data-halfprice="' + safeNumber(it.halfPrice, 0) + '" data-quarterprice="' + safeNumber(it.quarterPrice, 0) + '" data-packprice="' + safeNumber(it.packPrice, 0) + '" data-bundleprice="' + safeNumber(it.bundlePrice, 0) + '"' + selected + '>' + (it.name || 'Unnamed') + ' (' + (it.category || 'other') + ')</option>';
+        linkOptions += '<option value="' + it.id + '" data-name="' + (it.name || '') + '" data-category="' + (it.category || 'other') + '" data-unitprice="' + safeNumber(it.unitPrice, 0) + '" data-halfprice="' + safeNumber(it.halfPrice, 0) + '" data-quarterprice="' + safeNumber(it.quarterPrice, 0) + '" data-packprice="' + safeNumber(it.packPrice, 0) + '" data-packsize="' + safeNumber(it.packSize, 12) + '" data-bundleprice="' + safeNumber(it.bundlePrice, 0) + '"' + selected + '>' + (it.name || 'Unnamed') + ' (' + (it.category || 'other') + ')</option>';
       });
 
       // Category options for new item
@@ -669,7 +773,7 @@
           '<div style="font-size:0.75rem;color:var(--gray);">Item received</div>' +
           '<div style="font-size:1.1rem;font-weight:700;color:var(--dark);">' + (inc.storeItemName || 'Unknown') + '</div>' +
           '<div style="font-size:0.8rem;color:var(--gray);margin-top:4px;">' +
-            getItemTypeLabel(type) + ' · Category: ' + (inc.storeItemCategory || 'other') + ' · <strong>' + totalQty + ' units</strong> received' +
+            getItemTypeLabel(type) + ' · Category: ' + (inc.storeItemCategory || 'other') + ' · <strong>' + (type === 'measured' ? 'Independent Yard / Bundle counts' : totalQty + ' units received') + '</strong>' +
           '</div>' +
         '</div>' +
 
@@ -689,7 +793,7 @@
         '</div>' +
 
         '<div style="background:var(--gray-light);padding:14px;border-radius:12px;margin-top:14px;">' +
-          '<strong style="font-size:0.85rem;">Split ' + totalQty + ' units into:</strong>' +
+          '<strong style="font-size:0.85rem;">' + (type === 'measured' ? 'Enter independent stock-pool quantities:' : 'Split ' + totalQty + ' units into:') + '</strong>' +
           '<div id="ci-splitForm" style="margin-top:12px;"></div>' +
           '<p id="ci-validationMsg" style="color:var(--danger);font-size:0.8rem;text-align:center;display:none;margin-top:10px;"></p>' +
         '</div>' +
@@ -730,6 +834,8 @@
           var hp = parseFloat(opt.getAttribute('data-halfprice')) || 0;
           var qp = parseFloat(opt.getAttribute('data-quarterprice')) || 0;
           var pp = parseFloat(opt.getAttribute('data-packprice')) || 0;
+          var linkedPackSize = parseInt(opt.getAttribute('data-packsize'), 10) || 12;
+          var packSizeInput = document.getElementById('ci-packSize'); if (packSizeInput) packSizeInput.value = linkedPackSize;
           var bp = parseFloat(opt.getAttribute('data-bundleprice')) || 0;
           var upEl = document.getElementById('ci-unitPrice');
           if (upEl) upEl.value = up;
@@ -772,10 +878,10 @@
             '<div class="form-group"><label>¼ Price ₦</label><input type="number" class="form-control" id="ci-quarterPrice" value="' + safeNumber(inc.prices && inc.prices.quarter, 0) + '" step="0.01"></div>' +
           '</div>';
       } else if (type === 'pack_bundle') {
-        html = '<p style="font-size:0.75rem;color:var(--gray);margin-bottom:8px;">Received: <strong>' + totalQty + '</strong> pieces. Split into individual pieces and packs.</p>' +
+        html = '<p style="font-size:0.75rem;color:var(--gray);margin-bottom:8px;">Received: <strong>' + totalQty + '</strong> individual-equivalent units. Allocate as loose units and complete packs. Store transfers must open whole source packs only.</p>' +
           '<div class="form-row">' +
-            '<div class="form-group"><label>→ Individual Pieces</label><input type="number" class="form-control ci-qty" data-form="unit" value="' + totalQty + '" min="0"></div>' +
-            '<div class="form-group"><label>→ Packs</label><input type="number" class="form-control ci-qty" data-form="pack" value="0" min="0"></div>' +
+            '<div class="form-group"><label>→ Loose Units for Inventory</label><input type="number" class="form-control ci-qty" data-form="unit" value="' + totalQty + '" min="0"></div>' +
+            '<div class="form-group"><label>→ Complete Packs</label><input type="number" class="form-control ci-qty" data-form="pack" value="0" min="0"></div>' +
           '</div>' +
           '<div class="form-group"><label>Pack Size (pieces per pack)</label><input type="number" class="form-control" id="ci-packSize" value="' + (inc.packSize || 12) + '" min="1"></div>' +
           '<div class="form-row">' +
@@ -783,20 +889,15 @@
             '<div class="form-group"><label>Pack Price ₦</label><input type="number" class="form-control" id="ci-packPrice" value="' + safeNumber(inc.prices && inc.prices.pack, 0) + '" step="0.01"></div>' +
           '</div>';
       } else if (type === 'measured') {
-        html = '<div class="measured-sub-toggle">' +
-          '<div class="measured-sub-btn ' + ((inc.measuredSubType || 'yard') === 'yard' ? 'active' : '') + '" onclick="window._switchIncomingMeasured(\'yard\')"><i class="fas fa-ruler"></i> Yard</div>' +
-          '<div class="measured-sub-btn ' + ((inc.measuredSubType || 'yard') === 'bundle' ? 'active' : '') + '" onclick="window._switchIncomingMeasured(\'bundle\')"><i class="fas fa-box"></i> Bundle</div>' +
-        '</div>' +
-        '<p style="font-size:0.75rem;color:var(--gray);margin-bottom:8px;">Received: <strong>' + totalQty + '</strong> units.</p>' +
-        '<div class="form-row">' +
-          '<div class="form-group"><label>→ Yards</label><input type="number" class="form-control ci-qty" data-form="unit" value="' + totalQty + '" min="0"></div>' +
-          '<div class="form-group"><label>→ Bundles</label><input type="number" class="form-control ci-qty" data-form="bundle" value="0" min="0"></div>' +
-        '</div>' +
-        '<div class="form-group"><label>Units per Bundle</label><input type="number" class="form-control" id="ci-bundleSize" value="' + (inc.bundleSize || 50) + '" min="1"></div>' +
-        '<div class="form-row">' +
-          '<div class="form-group"><label>Price per Yard ₦</label><input type="number" class="form-control" id="ci-unitPrice" value="' + safeNumber(inc.prices && inc.prices.unit, 0) + '" step="0.01"></div>' +
-          '<div class="form-group"><label>Bundle Price ₦</label><input type="number" class="form-control" id="ci-bundlePrice" value="' + safeNumber(inc.prices && inc.prices.bundle, 0) + '" step="0.01"></div>' +
-        '</div>';
+        html = '<p style="font-size:0.75rem;color:var(--gray);margin-bottom:8px;">Enter the physically counted quantities for each independent stock pool. No conversion or combined total is required.</p>' +
+          '<div class="form-row">' +
+            '<div class="form-group"><label>→ Yard Quantity</label><input type="number" class="form-control ci-qty" data-form="yard" value="' + safeNumber(inc.allocation && inc.allocation.yard, inc.measuredSubType === 'yard' ? totalQty : 0) + '" min="0"></div>' +
+            '<div class="form-group"><label>→ Bundle Quantity</label><input type="number" class="form-control ci-qty" data-form="bundle" value="' + safeNumber(inc.allocation && inc.allocation.bundle, inc.measuredSubType === 'bundle' ? totalQty : 0) + '" min="0"></div>' +
+          '</div>' +
+          '<div class="form-row">' +
+            '<div class="form-group"><label>Price per Yard ₦</label><input type="number" class="form-control" id="ci-unitPrice" value="' + safeNumber(inc.prices && inc.prices.unit, 0) + '" step="0.01"></div>' +
+            '<div class="form-group"><label>Bundle Price ₦</label><input type="number" class="form-control" id="ci-bundlePrice" value="' + safeNumber(inc.prices && inc.prices.bundle, 0) + '" step="0.01"></div>' +
+          '</div>';
       }
 
       container.innerHTML = html;
@@ -822,7 +923,7 @@
       var msg = document.getElementById('ci-validationMsg');
       if (!msg) return;
 
-      if (type === 'general') { msg.style.display = 'none'; return; }
+      if (type === 'general' || type === 'measured') { msg.style.display = 'none'; return; }
 
       var allocated = 0;
       document.querySelectorAll('#ci-splitForm .ci-qty').forEach(function(inp) {
@@ -876,14 +977,14 @@
       }
 
       // Read split values
-      var allocation = { unit: 0, half: 0, quarter: 0, pack: 0, bundle: 0 };
+      var allocation = { unit: 0, half: 0, quarter: 0, pack: 0, bundle: 0, yard: 0 };
       document.querySelectorAll('#ci-splitForm .ci-qty').forEach(function(inp) {
         var f = inp.dataset.form;
         if (f in allocation) allocation[f] = parseInt(inp.value) || 0;
       });
 
       // Validate allocation matches total
-      if (type !== 'general') {
+      if (type !== 'general' && type !== 'measured') {
         var allocStore = 0;
         if (type === 'fashion') {
           allocStore = allocation.unit + allocation.half * 0.5 + allocation.quarter * 0.25;
@@ -891,14 +992,13 @@
           var ps = parseInt(document.getElementById('ci-packSize') ? document.getElementById('ci-packSize').value : 12) || 12;
           allocStore = allocation.unit + allocation.pack * ps;
         } else if (type === 'measured') {
-          var bs = parseInt(document.getElementById('ci-bundleSize') ? document.getElementById('ci-bundleSize').value : 50) || 50;
-          allocStore = allocation.unit + allocation.bundle * bs;
+          allocStore = allocation.yard + allocation.bundle; // independent pools; never convert one into the other
         }
         if (Math.abs(allocStore - totalQty) > 0.001) {
           showToast('Split must total ' + totalQty + '. Currently ' + allocStore + '.', 'error');
           return;
         }
-      } else {
+      } else if (type === 'general') {
         allocation.unit = totalQty;
       }
 
@@ -911,24 +1011,124 @@
       var bpEl = document.getElementById('ci-bundlePrice'); if (bpEl) prices.bundle = parseFloat(bpEl.value) || 0;
 
       var packSize = parseInt(document.getElementById('ci-packSize') ? document.getElementById('ci-packSize').value : 12) || 12;
-      var bundleSize = parseInt(document.getElementById('ci-bundleSize') ? document.getElementById('ci-bundleSize').value : 50) || 50;
+      var bundleSize = type === 'measured' ? null : (parseInt(document.getElementById('ci-bundleSize') ? document.getElementById('ci-bundleSize').value : 50) || 50);
       var newCategory = document.getElementById('ci-newCategory') ? document.getElementById('ci-newCategory').value : (inc.storeItemCategory || 'other');
+
+      if (type === 'measured' && allocation.yard + allocation.bundle <= 0) {
+        showToast('Enter at least one Yard or Bundle quantity.', 'error'); return;
+      }
+      if (type === 'measured' && inc.storeItemId) {
+        var sourceStoreItem = storeItems.find(function(item) { return item.id === inc.storeItemId; });
+        if (!sourceStoreItem || allocation.yard > safeNumber(sourceStoreItem.yardQty, 0) || allocation.bundle > safeNumber(sourceStoreItem.bundleQty, 0)) {
+          showToast('Store stock has changed. Refresh and review the available Yard / Bundle quantities before confirming.', 'error'); return;
+        }
+      }
+      // Store holds this transfer as base units. Fashion halves/quarters are
+      // destination representations of those base units, not separate Store pools.
+      var sourceBaseQty = type === 'fashion'
+        ? allocation.unit + (allocation.half * 0.5) + (allocation.quarter * 0.25)
+        : type === 'pack_bundle'
+          ? allocation.unit + (allocation.pack * packSize)
+          : allocation.unit;
+      var sourceUsesBaseUnits = false;
+      var sourcePacksRequired = 0;
+      if (type === 'pack_bundle') {
+        if (allocation.unit % 1 !== 0 || allocation.pack % 1 !== 0 || allocation.unit < 0 || allocation.pack < 0) { showToast('Pack and loose-unit quantities must be whole numbers.', 'error'); return; }
+        if (inc.hasStoreSide !== false && inc.storeItemId) {
+          var packSource = storeItems.find(function(item) { return item.id === inc.storeItemId; });
+          if (!packSource) { showToast('Source Store item is no longer available. Refresh and retry.', 'error'); return; }
+          var sourcePackSize = Math.max(1, parseInt(packSource.packSize || packSize, 10) || packSize);
+          if (sourcePackSize !== packSize) { showToast('Pack size mismatch between Store (' + sourcePackSize + ') and Inventory (' + packSize + '). Align the product pack size before transfer.', 'error'); return; }
+          if (allocation.unit % packSize !== 0) { showToast('Store can only transfer complete packs. Loose units received by Inventory must be in full-pack multiples (' + packSize + ').', 'error'); return; }
+          sourcePacksRequired = allocation.pack + (allocation.unit / packSize);
+          var sourcePacksAvailable = safeNumber(packSource.packQty, 0);
+          if (sourcePacksRequired > sourcePacksAvailable) { showToast('Insufficient complete packs in Store. Required: ' + sourcePacksRequired + '; available: ' + sourcePacksAvailable + '.', 'error'); return; }
+          sourceUsesBaseUnits = true;
+        }
+      } else if (inc.hasStoreSide !== false && inc.storeItemId && type !== 'measured') {
+        var sourcePoolItem = storeItems.find(function(item) { return item.id === inc.storeItemId; });
+        if (!sourcePoolItem) { showToast('Source Store item is no longer available. Refresh and retry.', 'error'); return; }
+        var sourceUnitBalance = safeNumber(sourcePoolItem.unitQty, 0);
+        if (type === 'fashion' && sourceUnitBalance >= sourceBaseQty) {
+          sourceUsesBaseUnits = true;
+        } else if (allocation.unit <= sourceUnitBalance && allocation.half <= safeNumber(sourcePoolItem.halfQty,0) && allocation.quarter <= safeNumber(sourcePoolItem.quarterQty,0) && allocation.pack <= safeNumber(sourcePoolItem.packQty,0) && allocation.bundle <= safeNumber(sourcePoolItem.bundleQty,0)) {
+          sourceUsesBaseUnits = false;
+        } else {
+          showToast('Store does not have enough stock for this transfer. Required base units: ' + sourceBaseQty + '; available units: ' + sourceUnitBalance + '.', 'error'); return;
+        }
+      }
 
       showPinModal('Confirm Incoming', 'add ' + totalQty + ' units to inventory', async function() {
         try {
           var batch = writeBatch(db);
+          var transferTransactionId = inc.transactionId || createAccountingTransactionId(inc.hasStoreSide !== false ? 'TRANSFER' : 'RECEIPT');
           var inventoryItemId = linkedItemId;
+          var inventoryBefore = { unit: 0, half: 0, quarter: 0, yard: 0, bundle: 0 };
+          if (!isNew && linkedItemId) {
+            var currentInventorySnap = await getDoc(doc(db, 'stock_items', linkedItemId));
+            if (!currentInventorySnap.exists()) throw new Error('Linked Inventory item no longer exists. Refresh and retry.');
+            var currentInventoryData = currentInventorySnap.data() || {};
+            inventoryBefore = { unit: safeNumber(currentInventoryData.unitQty, 0), packSize: Math.max(1, parseInt(currentInventoryData.packSize || packSize,10) || packSize), looseUnit: safeNumber(currentInventoryData.looseUnitQty, Math.max(0, safeNumber(currentInventoryData.unitQty,0) - safeNumber(currentInventoryData.packQty,0) * Math.max(1,parseInt(currentInventoryData.packSize || packSize,10) || packSize))), half: safeNumber(currentInventoryData.halfQty, 0), quarter: safeNumber(currentInventoryData.quarterQty, 0), pack: safeNumber(currentInventoryData.packQty,0), yard: safeNumber(currentInventoryData.yardQty, 0), bundle: safeNumber(currentInventoryData.bundleQty, 0), unitCost: safeNumber(currentInventoryData.unitCost,0), halfCost: safeNumber(currentInventoryData.halfCost,0), quarterCost: safeNumber(currentInventoryData.quarterCost,0), packCost: safeNumber(currentInventoryData.packCost,0), yardCost: safeNumber(currentInventoryData.yardCost,0), bundleCost: safeNumber(currentInventoryData.bundleCost,0) };
+          }
+          var storeBefore = null;
+          if (inc.hasStoreSide !== false && inc.storeItemId) {
+            var currentStoreSnap = await getDoc(doc(db, 'store_items', inc.storeItemId));
+            if (!currentStoreSnap.exists()) throw new Error('Source Store item no longer exists. Refresh and retry.');
+            var currentStoreData = currentStoreSnap.data() || {};
+            storeBefore = { unit: safeNumber(currentStoreData.unitQty, 0), packSize: Math.max(1, parseInt(currentStoreData.packSize || currentStoreData.unitsPerBulk || packSize,10) || packSize), looseUnit: safeNumber(currentStoreData.looseUnitQty,0), half: safeNumber(currentStoreData.halfQty,0), quarter: safeNumber(currentStoreData.quarterQty,0), pack: safeNumber(currentStoreData.packQty,0), yard: safeNumber(currentStoreData.yardQty, 0), bundle: safeNumber(currentStoreData.bundleQty, 0), unitCost: safeNumber(currentStoreData.unitCost,0), halfCost: safeNumber(currentStoreData.halfCost,0), quarterCost: safeNumber(currentStoreData.quarterCost,0), packCost: safeNumber(currentStoreData.packCost,0), yardCost: safeNumber(currentStoreData.yardCost,0), bundleCost: safeNumber(currentStoreData.bundleCost,0) };
+            if (type === 'pack_bundle' && sourcePacksRequired > storeBefore.pack) throw new Error('Store pack balance changed before approval. Required ' + sourcePacksRequired + ' complete packs; available ' + storeBefore.pack + '. Refresh and retry.');
+            if (type !== 'measured' && type !== 'pack_bundle' && sourceUsesBaseUnits && sourceBaseQty > storeBefore.unit) throw new Error('Store stock changed before approval. Required ' + sourceBaseQty + ' base units; available ' + storeBefore.unit + '. Refresh and retry.');
+          }
+          var packPieceQty = type === 'pack_bundle' ? allocation.pack * packSize : 0;
+          var inventoryUnitDelta = allocation.unit + packPieceQty;
+          var sourceBaseCost = storeBefore ? (sourceUsesBaseUnits ? storeBefore.unitCost : storeBefore.unitCost) : 0;
+          var transferCostAmount = 0;
+          var transferCostKnown = false;
+          var transferCostComplete = false;
+          if (storeBefore) {
+            if (sourceUsesBaseUnits) {
+              transferCostAmount = sourceBaseQty * sourceBaseCost;
+              transferCostKnown = sourceBaseQty > 0 && sourceBaseCost > 0;
+              transferCostComplete = transferCostKnown;
+            } else {
+              transferCostAmount = allocation.unit * storeBefore.unitCost + allocation.half * storeBefore.halfCost + allocation.quarter * storeBefore.quarterCost + allocation.pack * storeBefore.packCost + allocation.bundle * storeBefore.bundleCost;
+              transferCostKnown = transferCostAmount > 0;
+              transferCostComplete = transferCostKnown;
+              if ((allocation.unit && !storeBefore.unitCost) || (allocation.half && !storeBefore.halfCost) || (allocation.quarter && !storeBefore.quarterCost) || (allocation.pack && !storeBefore.packCost) || (allocation.bundle && !storeBefore.bundleCost)) transferCostComplete = false;
+            }
+          }
+          // A base Store unit is converted into destination stock representations.
+          // Cost per half/quarter/pack is scaled by its base-unit equivalent.
+          var transferCostFields = [
+            { qty: inventoryUnitDelta, existingQty: inventoryBefore.unit, existingCost: inventoryBefore.unitCost, incomingCost: sourceBaseCost, field: 'unitCost' },
+            { qty: allocation.half, existingQty: inventoryBefore.half, existingCost: inventoryBefore.halfCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * 0.5 : (storeBefore ? storeBefore.halfCost : 0), field: 'halfCost' },
+            { qty: allocation.quarter, existingQty: inventoryBefore.quarter, existingCost: inventoryBefore.quarterCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * 0.25 : (storeBefore ? storeBefore.quarterCost : 0), field: 'quarterCost' },
+            { qty: allocation.pack, existingQty: inventoryBefore.pack, existingCost: inventoryBefore.packCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * packSize : (storeBefore ? storeBefore.packCost : 0), field: 'packCost' },
+            { qty: allocation.yard, existingQty: inventoryBefore.yard, existingCost: inventoryBefore.yardCost, incomingCost: storeBefore ? storeBefore.yardCost : 0, field: 'yardCost' },
+            { qty: allocation.bundle, existingQty: inventoryBefore.bundle, existingCost: inventoryBefore.bundleCost, incomingCost: storeBefore ? storeBefore.bundleCost : 0, field: 'bundleCost' }
+          ];
+          var transferCostUpdates = {};
+          transferCostFields.forEach(function(pool) {
+            if (pool.qty <= 0) return;
+            if (pool.incomingCost <= 0) { transferCostComplete = false; return; }
+            var average = calculateWeightedAverageCost(pool.existingQty, pool.existingCost, pool.qty, pool.incomingCost);
+            if (average === null || average === undefined) { transferCostComplete = false; return; }
+            transferCostUpdates[pool.field] = average;
+          });
 
           // ─── Case A: Update existing inventory item ───
           if (!isNew && linkedItemId) {
-            var updates = { updatedAt: serverTimestamp() };
-            if (allocation.unit) updates.unitQty = increment(allocation.unit);
+            var updates = Object.assign({ updatedAt: serverTimestamp(), costMethod: 'perpetual_weighted_average', costValuationStatus: transferCostComplete ? 'valued' : 'needs_valuation' }, transferCostUpdates);
+            if (inventoryUnitDelta) updates.unitQty = increment(inventoryUnitDelta);
             if (allocation.half) updates.halfQty = increment(allocation.half);
             if (allocation.quarter) updates.quarterQty = increment(allocation.quarter);
             if (allocation.pack) updates.packQty = increment(allocation.pack);
+            if (type === 'pack_bundle') updates.looseUnitQty = inventoryBefore.looseUnit + allocation.unit;
             if (allocation.bundle) updates.bundleQty = increment(allocation.bundle);
+            if (allocation.yard) updates.yardQty = increment(allocation.yard);
+            if (type === 'measured') updates.measuredSubType = 'independent';
             // Update prices only if provided
-            if (prices.unit > 0) updates.unitPrice = prices.unit;
+            if (prices.unit > 0) { if (type === 'measured') { updates.pricePerYard = prices.unit; } else { updates.unitPrice = prices.unit; } }
             if (prices.half > 0) updates.halfPrice = prices.half;
             if (prices.quarter > 0) updates.quarterPrice = prices.quarter;
             if (prices.pack > 0) updates.packPrice = prices.pack;
@@ -943,18 +1143,24 @@
               name: linkedItemName,
               category: newCategory,
               itemType: type,
-              measuredSubType: type === 'measured' ? (inc.measuredSubType || 'yard') : null,
+              measuredSubType: type === 'measured' ? 'independent' : null,
               // Frozen initial = what we're adding now (first time in inventory)
-              initialUnit: allocation.unit,
+              initialUnit: type === 'measured' ? 0 : inventoryUnitDelta,
+              initialPack: type === 'pack_bundle' ? allocation.pack : 0,
+              initialLooseUnit: type === 'pack_bundle' ? allocation.unit : 0,
+              originalOpeningStock: { unit: type === 'measured' ? 0 : inventoryUnitDelta, pack: type === 'pack_bundle' ? allocation.pack : 0, looseUnit: type === 'pack_bundle' ? allocation.unit : 0, half: allocation.half, quarter: allocation.quarter, yard: type === 'measured' ? allocation.yard : 0, bundle: type === 'measured' ? allocation.bundle : 0 },
+              initialYard: type === 'measured' ? allocation.yard : 0,
+              initialBundle: type === 'measured' ? allocation.bundle : 0,
               initialHalf: allocation.half,
               initialQuarter: allocation.quarter,
               initialFrozenAt: serverTimestamp(),
               initialFrozenBy: currentUser ? currentUser.uid : 'system',
               // Live quantities
-              unitQty: allocation.unit,
+              unitQty: type === 'measured' ? 0 : inventoryUnitDelta,
               halfQty: allocation.half,
               quarterQty: allocation.quarter,
               packQty: allocation.pack,
+              looseUnitQty: type === 'pack_bundle' ? allocation.unit : 0,
               bundleQty: allocation.bundle,
               // Prices
               unitPrice: prices.unit,
@@ -962,10 +1168,12 @@
               quarterPrice: prices.quarter,
               packSize: packSize,
               packPrice: prices.pack,
-              bundleSize: bundleSize,
+              bundleSize: type === 'measured' ? null : bundleSize,
               bundlePrice: prices.bundle,
-              yardQty: type === 'measured' && inc.measuredSubType === 'yard' ? allocation.unit : 0,
-              pricePerYard: type === 'measured' && inc.measuredSubType === 'yard' ? prices.unit : 0,
+              yardQty: type === 'measured' ? allocation.yard : 0,
+              pricePerYard: type === 'measured' ? prices.unit : 0,
+              unitCost: transferCostFields.find(function(x){return x.field==='unitCost';})?.incomingCost || 0, halfCost: transferCostFields.find(function(x){return x.field==='halfCost';})?.incomingCost || 0, quarterCost: transferCostFields.find(function(x){return x.field==='quarterCost';})?.incomingCost || 0, packCost: transferCostFields.find(function(x){return x.field==='packCost';})?.incomingCost || 0, yardCost: storeBefore ? storeBefore.yardCost : 0, bundleCost: storeBefore ? storeBefore.bundleCost : 0,
+              costMethod: 'perpetual_weighted_average', costValuationStatus: transferCostComplete ? 'valued' : 'needs_valuation',
               // Meta
               threshold: 10,
               thresholdUnit: 10,
@@ -983,56 +1191,90 @@
           }
 
           // ─── Log a movement for the INVENTORY side ───
-          var invMovRef = doc(collection(db, 'stock_movements'));
-          batch.set(invMovRef, {
+          var invMovRef = doc(db, 'stock_movements', transferTransactionId + '_inventory');
+          batch.set(invMovRef, linkAccountingMovement({
             itemId: inventoryItemId,
             itemName: linkedItemName,
             itemType: type,
             movementType: isNew ? 'initial' : 'add',
-            change: { unit: allocation.unit, half: allocation.half, quarter: allocation.quarter },
-            beforeUnit: 0,
-            afterUnit: allocation.unit,
-            beforeHalf: 0,
-            afterHalf: allocation.half,
-            beforeQuarter: 0,
-            afterQuarter: allocation.quarter,
+            change: type === 'measured' ? { yard: allocation.yard, bundle: allocation.bundle } : (type === 'pack_bundle' ? { unit: inventoryUnitDelta, pack: allocation.pack, looseUnit: allocation.unit, packEquivalent: allocation.pack } : { unit: inventoryUnitDelta, half: allocation.half, quarter: allocation.quarter, packEquivalent: allocation.pack }),
+            beforeUnit: type === 'measured' ? 0 : inventoryBefore.unit,
+            afterUnit: type === 'measured' ? 0 : inventoryBefore.unit + inventoryUnitDelta,
+            beforeYard: inventoryBefore.yard,
+            beforeBundle: inventoryBefore.bundle,
+            afterYard: inventoryBefore.yard + allocation.yard,
+            afterBundle: inventoryBefore.bundle + allocation.bundle,
+            changeYard: allocation.yard,
+            changeBundle: allocation.bundle,
+            beforeHalf: inventoryBefore.half,
+            afterHalf: inventoryBefore.half + allocation.half,
+            beforeQuarter: inventoryBefore.quarter,
+            afterQuarter: inventoryBefore.quarter + allocation.quarter,
             reference: isNew ? 'Created from incoming' : 'Restock from store',
             reason: 'store_transfer',
-            note: 'Confirmed incoming — ' + totalQty + ' units received',
+            note: type === 'measured' ? 'Confirmed incoming — Yard: ' + allocation.yard + ', Bundle: ' + allocation.bundle : 'Confirmed incoming — ' + totalQty + ' units received',
             performedBy: currentUser ? currentUser.uid : 'system',
             performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
             performedAt: serverTimestamp(),
             isReversed: false,
             sourceIncomingId: incomingId
-          });
+          }, transferTransactionId, inc.hasStoreSide !== false ? 'store_transfer' : 'purchase_receipt', inc.hasStoreSide !== false ? 'store' : 'supplier', 'inventory'));
 
           // ─── If it came from store transfer, deduct store stock ───
           if (inc.hasStoreSide !== false && inc.storeItemId) {
-            batch.update(doc(db, 'store_items', inc.storeItemId), {
-              unitQty: increment(-totalQty),
-              updatedAt: serverTimestamp()
-            });
-            var storeMovRef = doc(collection(db, 'stock_movements'));
-            batch.set(storeMovRef, {
+            var storeDeduction = { updatedAt: serverTimestamp() };
+            if (type === 'measured') {
+              if (allocation.yard) storeDeduction.yardQty = increment(-allocation.yard);
+              if (allocation.bundle) storeDeduction.bundleQty = increment(-allocation.bundle);
+            } else if (type === 'pack_bundle' && sourceUsesBaseUnits) {
+              if (sourceBaseQty) storeDeduction.unitQty = increment(-sourceBaseQty);
+              if (sourcePacksRequired) storeDeduction.packQty = increment(-sourcePacksRequired);
+              storeDeduction.looseUnitQty = 0;
+            } else {
+              if (allocation.unit) storeDeduction.unitQty = increment(-allocation.unit);
+              if (allocation.half) storeDeduction.halfQty = increment(-allocation.half);
+              if (allocation.quarter) storeDeduction.quarterQty = increment(-allocation.quarter);
+              if (allocation.pack) storeDeduction.packQty = increment(-allocation.pack);
+              if (allocation.bundle) storeDeduction.bundleQty = increment(-allocation.bundle);
+            }
+            batch.update(doc(db, 'store_items', inc.storeItemId), storeDeduction);
+            var storeMovRef = doc(db, 'stock_movements', transferTransactionId + '_store');
+            batch.set(storeMovRef, linkAccountingMovement({
               itemId: inc.storeItemId,
               itemName: inc.storeItemName,
               movementType: 'incoming_transfer',
-              change: { unit: -totalQty },
+              change: type === 'measured' ? { yard: -allocation.yard, bundle: -allocation.bundle } : (type === 'pack_bundle' && sourceUsesBaseUnits ? { unit: -sourceBaseQty, pack: -sourcePacksRequired, packOpenedForTransfer: allocation.unit / packSize } : (sourceUsesBaseUnits ? { unit: -sourceBaseQty } : { unit: -allocation.unit, half: -allocation.half, quarter: -allocation.quarter, pack: -allocation.pack, bundle: -allocation.bundle })),
+              beforeUnit: storeBefore ? storeBefore.unit : null, afterUnit: storeBefore ? storeBefore.unit - (sourceUsesBaseUnits ? sourceBaseQty : allocation.unit) : null,
+              beforePack: storeBefore ? storeBefore.pack : null, afterPack: storeBefore ? storeBefore.pack - (type === 'pack_bundle' && sourceUsesBaseUnits ? sourcePacksRequired : (sourceUsesBaseUnits ? 0 : allocation.pack)) : null,
+              beforeHalf: storeBefore ? storeBefore.half : null, afterHalf: storeBefore ? storeBefore.half - (sourceUsesBaseUnits ? 0 : allocation.half) : null,
+              beforeQuarter: storeBefore ? storeBefore.quarter : null, afterQuarter: storeBefore ? storeBefore.quarter - (sourceUsesBaseUnits ? 0 : allocation.quarter) : null,
+              beforeYard: storeBefore ? storeBefore.yard : null, afterYard: storeBefore ? storeBefore.yard - allocation.yard : null,
+              beforeBundle: storeBefore ? storeBefore.bundle : null, afterBundle: storeBefore ? storeBefore.bundle - allocation.bundle : null,
               reference: 'Transfer to Inventory → ' + linkedItemName,
               performedBy: currentUser ? currentUser.uid : 'system',
               performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
               performedAt: serverTimestamp(),
               storeItemId: inc.storeItemId,
               storeItemName: inc.storeItemName
-            });
+            }, transferTransactionId, 'store_transfer', 'store', 'inventory'));
           }
 
-          // ─── Delete the incoming record ───
+          // One transaction links the source deduction and destination receipt.
+          batch.set(doc(db, 'business_transactions', transferTransactionId), accountingTransactionDocument({
+            transactionId: transferTransactionId, transactionType: inc.hasStoreSide !== false ? 'store_transfer' : 'purchase_receipt', status: 'completed',
+            sourcePage: 'store.html', sourceCollection: 'incoming_inventory', sourceDocumentId: incomingId, reference: linkedItemName, amount: inc.hasStoreSide !== false && transferCostComplete ? transferCostAmount : 0, expenseAmount: 0,
+            costAmount: inc.hasStoreSide !== false && transferCostComplete ? transferCostAmount : 0, costValuationComplete: inc.hasStoreSide !== false && transferCostComplete,
+            items: [{ itemId: inventoryItemId, itemName: linkedItemName, quantity: totalQty, allocation: allocation, baseUnitQuantity: sourceBaseQty, sourceCompletePacksDeducted: type === 'pack_bundle' ? sourcePacksRequired : 0, destinationLooseUnits: type === 'pack_bundle' ? allocation.unit : 0, destinationCompletePacks: type === 'pack_bundle' ? allocation.pack : 0, transferCost: transferCostComplete ? transferCostAmount : 0 }],
+            locations: inc.hasStoreSide !== false ? ['store','inventory'] : ['supplier','inventory'], performedBy: currentUser?.uid || '', performedByName: userData?.fullName || 'Staff', parentTransactionId: inc.parentTransactionId || null, sourceSnapshot: inc,
+            note: inc.hasStoreSide !== false ? 'Stock transferred from Store to Inventory.' : 'Purchased stock received into Inventory. Monetary purchase cost remains pending explicit cost capture.', serverTimestamp: serverTimestamp
+          }));
+          // The immutable business transaction stores the incoming source snapshot.
+          // ─── Delete the pending record ───
           batch.delete(doc(db, 'incoming_inventory', incomingId));
 
           await batch.commit();
 
-          await logAudit('confirm_incoming', 'Confirmed: ' + inc.storeItemName + ' → ' + linkedItemName + ' (' + totalQty + ' units, ' + (isNew ? 'new item' : 'linked to existing') + ')', {
+          await logAudit('confirm_incoming', 'Confirmed: ' + inc.storeItemName + ' → ' + linkedItemName + ' (' + (type === 'measured' ? 'Yard ' + allocation.yard + ', Bundle ' + allocation.bundle : totalQty + ' units') + ', ' + (isNew ? 'new item' : 'linked to existing') + ')', {
             incomingId: incomingId,
             inventoryItemId: inventoryItemId,
             isNewItem: isNew,
@@ -1040,7 +1282,7 @@
             allocation: allocation
           });
 
-          showToast('✅ ' + totalQty + ' units added to inventory' + (isNew ? ' as new item' : ''), 'success');
+          showToast(type === 'measured' ? '✅ Yard and Bundle quantities added independently' + (isNew ? ' as new item' : '') : '✅ ' + totalQty + ' units added to inventory' + (isNew ? ' as new item' : ''), 'success');
           hideModal();
         } catch (e) {
           console.error('Confirm failed:', e);
@@ -1083,27 +1325,27 @@
       var invItems = invSnap.docs.map(function(d) { return { id: d.id, name: d.data().name || '', itemType: d.data().itemType || 'general', measuredSubType: d.data().measuredSubType || 'yard' }; });
       var invOptions = invItems.length ? invItems.map(function(i) { return '<option value="' + i.id + '">' + i.name + '</option>'; }).join('') : '<option value="" disabled>No existing items of this type</option>';
       var invType = item.inventoryItemType; measuredSubType = 'yard';
-      var allocationTitle = invType === 'general' ? 'These units go directly into inventory as units' : invType === 'fashion' ? 'Distribute units into Unit / ½ / ¼ forms (1 half = 0.5 unit, 1 quarter = 0.25 unit)' : invType === 'pack_bundle' ? 'Split units into individual pieces and packs' : 'Split units into yards and bundles';
+      var allocationTitle = invType === 'general' ? 'These units go directly into inventory as units' : invType === 'fashion' ? 'Distribute units into Unit / ½ / ¼ forms (1 half = 0.5 unit, 1 quarter = 0.25 unit)' : invType === 'pack_bundle' ? 'Split units into individual pieces and packs' : 'Transfer each independent pool separately';
 
       showModal('Restock Inventory from: ' + item.name,
-        '<div style="background:var(--primary-soft);padding:14px;border-radius:14px;margin-bottom:16px;"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;"><div><strong style="font-size:0.7rem;color:var(--gray);">Store Item</strong><br>' + item.name + '</div><div><strong style="font-size:0.7rem;color:var(--gray);">Available</strong><br>' + (item.unitQty || 0).toLocaleString() + ' units</div><div><strong style="font-size:0.7rem;color:var(--gray);">Type</strong><br>' + (invType || 'general').replace(/_/g, ' ') + '</div></div></div>' +
-        '<div class="form-group"><label>Total Units to Transfer *</label><input type="number" class="form-control" id="s2iTotalUnits" value="0" min="1" max="' + (item.unitQty || 0) + '" style="font-size:1.3rem;font-weight:700;text-align:center;"></div>' +
+        '<div style="background:var(--primary-soft);padding:14px;border-radius:14px;margin-bottom:16px;"><div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;"><div><strong style="font-size:0.7rem;color:var(--gray);">Store Item</strong><br>' + item.name + '</div><div><strong style="font-size:0.7rem;color:var(--gray);">Available</strong><br>' + (invType === 'measured' ? safeNumber(item.yardQty, 0) + ' yards · ' + safeNumber(item.bundleQty, 0) + ' bundles' : (item.unitQty || 0).toLocaleString() + ' units') + '</div><div><strong style="font-size:0.7rem;color:var(--gray);">Type</strong><br>' + (invType || 'general').replace(/_/g, ' ') + '</div></div></div>' +
+        (invType === 'measured' ? '' : '<div class="form-group"><label>Total Units to Transfer *</label><input type="number" class="form-control" id="s2iTotalUnits" value="0" min="1" max="' + (item.unitQty || 0) + '" style="font-size:1.3rem;font-weight:700;text-align:center;"></div>') +
         '<div class="form-group"><label>Target Inventory Item</label><select class="form-control" id="s2iInventorySelect" style="width:100%;"><option value="new">+ Create New Inventory Item</option>' + invOptions + '</select></div>' +
-        '<div id="s2iNewItemFields"><div class="form-row"><div class="form-group"><label>New Item Name *</label><input class="form-control" id="s2iNewName" value="' + item.name + '"></div><div class="form-group"><label>Category</label><select class="form-control" id="s2iNewCategory">' + categories.map(function(c) { return '<option value="' + c + '"' + (c === item.category ? ' selected' : '') + '>' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select></div></div>' + (invType === 'measured' ? '<div class="measured-sub-toggle" id="measuredSubToggle"><div class="measured-sub-btn active" onclick="switchMeasuredSub(\'yard\')"><i class="fas fa-ruler"></i> Yard</div><div class="measured-sub-btn" onclick="switchMeasuredSub(\'bundle\')"><i class="fas fa-box"></i> Bundle</div></div>' : '') + '</div>' +
+        '<div id="s2iNewItemFields"><div class="form-row"><div class="form-group"><label>New Item Name *</label><input class="form-control" id="s2iNewName" value="' + item.name + '"></div><div class="form-group"><label>Category</label><select class="form-control" id="s2iNewCategory">' + categories.map(function(c) { return '<option value="' + c + '"' + (c === item.category ? ' selected' : '') + '>' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select></div></div>' + '</div>' +
         '<div style="background:var(--gray-light);padding:14px;border-radius:12px;margin-top:12px;"><strong>' + allocationTitle + '</strong><div id="s2iAllocation" style="margin-top:10px;"></div><p id="s2iValidationMsg" style="color:var(--danger);font-size:0.8rem;text-align:center;display:none;margin-top:10px;"></p></div>' +
         '<p style="font-size:0.75rem;color:var(--warning);margin-top:8px;"><i class="fas fa-info-circle"></i> This will be saved as <strong>Incoming Inventory</strong> for review before going live.</p>' +
         '<div style="display:flex;gap:10px;margin-top:16px;"><button class="btn btn-primary" onclick="submitIncomingRestock(\'' + storeItemId + '\')"><i class="fas fa-paper-plane"></i> Send to Incoming</button><button class="btn btn-outline" onclick="hideModal()">Cancel</button></div>'
       );
 
-      window.switchMeasuredSub = function(subType) { measuredSubType = subType; document.querySelectorAll('#measuredSubToggle .measured-sub-btn').forEach(function(btn) { var onclick = btn.getAttribute('onclick') || ''; btn.classList.toggle('active', onclick.indexOf("'" + subType + "'") !== -1); }); renderAllocationForm(invType); };
+      window.switchMeasuredSub = function(subType) { measuredSubType = 'independent'; renderAllocationForm(invType); };
       var totalUnitsInput = document.getElementById('s2iTotalUnits'), allocationDiv = document.getElementById('s2iAllocation'), selectEl = document.getElementById('s2iInventorySelect'), newFields = document.getElementById('s2iNewItemFields');
 
       function renderAllocationForm(type) {
-        var totalUnits = parseInt(totalUnitsInput.value) || 0, html = '';
-        if (type === 'general') { html = '<div class="form-group"><label>Unit Quantity</label><input type="number" class="form-control" value="' + totalUnits + '" readonly></div><div class="form-group"><label>Unit Price ₦ *</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + (item.unitCost || 0) + '" step="0.01"></div>'; }
+        var totalUnits = totalUnitsInput ? (parseInt(totalUnitsInput.value) || 0) : 0, html = '';
+        if (type === 'general') { html = '<div class="form-group"><label>Unit Quantity</label><input type="number" class="form-control s2i-qty" data-form="unit" value="' + totalUnits + '" min="0" max="' + safeNumber(item.unitQty, 0) + '" readonly></div><div class="form-group"><label>Unit Price ₦ *</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + (item.unitCost || 0) + '" step="0.01"></div>'; }
         else if (type === 'fashion') { html = '<div class="form-row-3"><div class="form-group"><label>→ Units</label><input type="number" class="form-control s2i-qty" data-form="unit" value="' + totalUnits + '" min="0"></div><div class="form-group"><label>→ ½</label><input type="number" class="form-control s2i-qty" data-form="half" value="0" min="0"></div><div class="form-group"><label>→ ¼</label><input type="number" class="form-control s2i-qty" data-form="quarter" value="0" min="0"></div></div><div class="form-row-3"><div class="form-group"><label>Unit Price ₦</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + (item.unitCost || 0) + '" step="0.01"></div><div class="form-group"><label>½ Price</label><input type="number" class="form-control" id="s2iHalfPrice" value="0" step="0.01"></div><div class="form-group"><label>¼ Price</label><input type="number" class="form-control" id="s2iQuarterPrice" value="0" step="0.01"></div></div>'; }
         else if (type === 'pack_bundle') { html = '<div class="form-row"><div class="form-group"><label>→ Pieces</label><input type="number" class="form-control s2i-qty" data-form="unit" value="' + totalUnits + '" min="0"></div><div class="form-group"><label>→ Packs</label><input type="number" class="form-control s2i-qty" data-form="pack" value="0" min="0"></div></div><div class="form-group"><label>Pack Size</label><input type="number" class="form-control" id="s2iPackSize" value="12" min="1"></div><div class="form-row"><div class="form-group"><label>Unit Price ₦</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + (item.unitCost || 0) + '" step="0.01"></div><div class="form-group"><label>Pack Price ₦</label><input type="number" class="form-control" id="s2iPackPrice" value="0" step="0.01"></div></div>'; }
-        else if (type === 'measured') { var sub = measuredSubType || 'yard'; html = '<div class="form-row"><div class="form-group"><label>→ Yards</label><input type="number" class="form-control s2i-qty" data-form="unit" value="' + totalUnits + '" min="0"></div><div class="form-group"><label>→ Bundles</label><input type="number" class="form-control s2i-qty" data-form="bundle" value="0" min="0"></div></div><div class="form-group"><label>Units per Bundle</label><input type="number" class="form-control" id="s2iBundleSize" value="50" min="1"></div><div class="form-row"><div class="form-group"><label>Price per Yard ₦</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + (item.unitCost || 0) + '" step="0.01"></div><div class="form-group"><label>Bundle Price ₦</label><input type="number" class="form-control" id="s2iBundlePrice" value="0" step="0.01"></div></div>'; }
+        else if (type === 'measured') { html = '<p style="font-size:0.75rem;color:var(--gray);">Enter transfer quantities independently. Each quantity cannot exceed its matching Store balance.</p><div class="form-row"><div class="form-group"><label>Yards to Transfer</label><input type="number" class="form-control s2i-qty" data-form="yard" value="0" min="0" max="' + safeNumber(item.yardQty, 0) + '"></div><div class="form-group"><label>Bundles to Transfer</label><input type="number" class="form-control s2i-qty" data-form="bundle" value="0" min="0" max="' + safeNumber(item.bundleQty, 0) + '"></div></div><div class="form-row"><div class="form-group"><label>Price per Yard ₦</label><input type="number" class="form-control" id="s2iUnitPrice" value="' + safeNumber(item.yardPrice, item.unitCost || 0) + '" step="0.01"></div><div class="form-group"><label>Bundle Price ₦</label><input type="number" class="form-control" id="s2iBundlePrice" value="' + safeNumber(item.bundlePrice, 0) + '" step="0.01"></div></div>'; }
         allocationDiv.innerHTML = html;
         document.querySelectorAll('.s2i-qty').forEach(function(inp) { inp.addEventListener('input', validateAllocation); });
         var bs = document.getElementById('s2iBundleSize'); if (bs) bs.addEventListener('input', validateAllocation);
@@ -1111,9 +1353,28 @@
         validateAllocation();
       }
 
-      function validateAllocation() { var totalUnits = parseInt(totalUnitsInput.value) || 0, allocatedStore = 0; document.querySelectorAll('.s2i-qty').forEach(function(inp) { var qty = parseInt(inp.value) || 0, form = inp.dataset.form; if (form === 'half') allocatedStore += qty * 0.5; else if (form === 'quarter') allocatedStore += qty * 0.25; else if (form === 'pack') { var ps = parseInt(document.getElementById('s2iPackSize') ? document.getElementById('s2iPackSize').value : 12) || 12; allocatedStore += qty * ps; } else if (form === 'bundle') { var bs = parseInt(document.getElementById('s2iBundleSize') ? document.getElementById('s2iBundleSize').value : 50) || 50; allocatedStore += qty * bs; } else allocatedStore += qty; }); var msg = document.getElementById('s2iValidationMsg'); if (msg) { var diff = Math.abs(allocatedStore - totalUnits); if (diff > 0.001 && totalUnits > 0) { msg.style.display = 'block'; msg.innerHTML = '⚠️ Allocated (' + allocatedStore + ') must equal ' + totalUnits; } else msg.style.display = 'none'; } }
+      function validateAllocation() {
+        var totalUnits = totalUnitsInput ? (parseInt(totalUnitsInput.value) || 0) : 0, allocatedStore = 0;
+        var msg = document.getElementById('s2iValidationMsg');
+        if (typeIsMeasured()) {
+          var yard = parseInt(document.querySelector('.s2i-qty[data-form="yard"]')?.value || 0) || 0;
+          var bundle = parseInt(document.querySelector('.s2i-qty[data-form="bundle"]')?.value || 0) || 0;
+          var valid = yard <= safeNumber(item.yardQty, 0) && bundle <= safeNumber(item.bundleQty, 0) && (yard + bundle) > 0;
+          if (msg) { msg.style.display = valid ? 'none' : 'block'; msg.innerHTML = 'Enter at least one quantity and do not exceed the matching Yard or Bundle balance.'; }
+          return;
+        }
+        document.querySelectorAll('.s2i-qty').forEach(function(inp) { var qty = parseInt(inp.value) || 0, form = inp.dataset.form; if (form === 'half') allocatedStore += qty * 0.5; else if (form === 'quarter') allocatedStore += qty * 0.25; else if (form === 'pack') { var ps = parseInt(document.getElementById('s2iPackSize') ? document.getElementById('s2iPackSize').value : 12) || 12; allocatedStore += qty * ps; } else allocatedStore += qty; });
+        var withinStoreBalance = totalUnits > 0 && totalUnits <= safeNumber(item.unitQty, 0);
+        var allocationMatches = Math.abs(allocatedStore - totalUnits) <= 0.001;
+        if (msg) {
+          if (!withinStoreBalance) { msg.style.display = 'block'; msg.innerHTML = '⚠️ Enter a transfer quantity greater than zero and no more than the ' + safeNumber(item.unitQty, 0) + ' units available in Store.'; }
+          else if (!allocationMatches) { msg.style.display = 'block'; msg.innerHTML = '⚠️ Allocated (' + allocatedStore + ') must equal ' + totalUnits; }
+          else { msg.style.display = 'none'; }
+        }
+      }
+      function typeIsMeasured() { return invType === 'measured'; }
 
-      totalUnitsInput.addEventListener('input', function() { var val = parseInt(this.value) || 0, max = parseInt(this.max) || 0; if (val > max) this.value = max; if (val < 0) this.value = 0; renderAllocationForm(invType); });
+      totalUnitsInput && totalUnitsInput.addEventListener('input', function() { var val = parseInt(this.value) || 0, max = parseInt(this.max) || 0; if (val > max) this.value = max; if (val < 0) this.value = 0; renderAllocationForm(invType); });
       selectEl.addEventListener('change', function() { newFields.style.display = selectEl.value === 'new' ? 'block' : 'none'; renderAllocationForm(invType); });
       renderAllocationForm(invType);
       setTimeout(function() { if ($.fn.select2) $('#s2iInventorySelect').select2({ width: '100%', dropdownParent: $('#modalOverlay') }); }, 150);
@@ -1121,15 +1382,23 @@
 
     window.submitIncomingRestock = function(storeItemId) {
       var item = storeItems.find(function(i) { return i.id === storeItemId; }); if (!item) return;
-      var totalUnits = parseInt(document.getElementById('s2iTotalUnits') ? document.getElementById('s2iTotalUnits').value : 0) || 0;
-      if (totalUnits <= 0) { showToast('Enter units to transfer', 'error'); return; }
-      if (totalUnits > (item.unitQty || 0)) { showToast('Not enough stock', 'error'); return; }
+      var isMeasuredTransfer = item.inventoryItemType === 'measured';
+      var totalUnits = isMeasuredTransfer ? 0 : (parseInt(document.getElementById('s2iTotalUnits') ? document.getElementById('s2iTotalUnits').value : 0) || 0);
+      if (!isMeasuredTransfer && totalUnits <= 0) { showToast('Enter units to transfer', 'error'); return; }
+      if (!isMeasuredTransfer && totalUnits > (item.unitQty || 0)) { showToast('Not enough stock', 'error'); return; }
       var inventoryId = document.getElementById('s2iInventorySelect') ? document.getElementById('s2iInventorySelect').value : '', inventoryName = item.name;
       if (inventoryId === 'new') { var n = document.getElementById('s2iNewName'); inventoryName = n ? n.value.trim() : ''; if (!inventoryName) { showToast('Name required', 'error'); return; } }
       var allocation = {}; document.querySelectorAll('.s2i-qty').forEach(function(inp) { allocation[inp.dataset.form] = parseInt(inp.value) || 0; });
+      if (isMeasuredTransfer) { allocation.yard = allocation.yard || 0; allocation.bundle = allocation.bundle || 0; if (allocation.yard < 0 || allocation.bundle < 0 || allocation.yard > safeNumber(item.yardQty, 0) || allocation.bundle > safeNumber(item.bundleQty, 0) || allocation.yard + allocation.bundle <= 0) { showToast('Enter valid Yard and/or Bundle quantities within Store balances.', 'error'); return; } totalUnits = allocation.yard + allocation.bundle; }
+      else {
+        if (totalUnits <= 0 || totalUnits > safeNumber(item.unitQty, 0)) { showToast('Enter a transfer quantity greater than zero and within the Store balance.', 'error'); return; }
+        if (item.inventoryItemType === 'general') allocation.unit = totalUnits;
+        var allocatedBase = safeNumber(allocation.unit, 0) + safeNumber(allocation.half, 0) * 0.5 + safeNumber(allocation.quarter, 0) * 0.25 + safeNumber(allocation.pack, 0) * (parseInt(document.getElementById('s2iPackSize') ? document.getElementById('s2iPackSize').value : 12) || 12);
+        if (Math.abs(allocatedBase - totalUnits) > 0.001) { showToast('Allocated quantities must exactly match the total Store units being transferred.', 'error'); return; }
+      }
       var prices = { unit: parseFloat(document.getElementById('s2iUnitPrice') ? document.getElementById('s2iUnitPrice').value : 0) || 0, half: parseFloat(document.getElementById('s2iHalfPrice') ? document.getElementById('s2iHalfPrice').value : 0) || 0, quarter: parseFloat(document.getElementById('s2iQuarterPrice') ? document.getElementById('s2iQuarterPrice').value : 0) || 0, pack: parseFloat(document.getElementById('s2iPackPrice') ? document.getElementById('s2iPackPrice').value : 0) || 0, bundle: parseFloat(document.getElementById('s2iBundlePrice') ? document.getElementById('s2iBundlePrice').value : 0) || 0 };
       var packSize = parseInt(document.getElementById('s2iPackSize') ? document.getElementById('s2iPackSize').value : 12) || 12;
-      var bundleSize = parseInt(document.getElementById('s2iBundleSize') ? document.getElementById('s2iBundleSize').value : 50) || 50;
+      var bundleSize = item.inventoryItemType === 'measured' ? null : (parseInt(document.getElementById('s2iBundleSize') ? document.getElementById('s2iBundleSize').value : 50) || 50);
 
       var incomingData = {
         storeItemId: storeItemId,
@@ -1137,17 +1406,19 @@
         source: 'store_transfer',
         storeItemName: item.name,
         storeItemCategory: item.category,
-        totalPieces: totalUnits,
+        totalPieces: isMeasuredTransfer ? 0 : totalUnits,
         targetInventoryId: inventoryId === 'new' ? null : inventoryId,
         targetInventoryName: inventoryId === 'new' ? inventoryName : (allInventoryItems.find(function(i) { return i.id === inventoryId; }) || {}).name || inventoryName,
         newInventoryName: inventoryId === 'new' ? inventoryName : null,
         newInventoryCategory: inventoryId === 'new' ? (document.getElementById('s2iNewCategory') ? document.getElementById('s2iNewCategory').value : item.category || 'other') : null,
         allocation: allocation,
+        sourceStockBasis: isMeasuredTransfer ? 'independent_pools' : 'unit_base',
+        sourceBaseQuantity: isMeasuredTransfer ? 0 : totalUnits,
         prices: prices,
         packSize: packSize,
         bundleSize: bundleSize,
         inventoryItemType: item.inventoryItemType,
-        measuredSubType: item.inventoryItemType === 'measured' ? measuredSubType : null,
+        measuredSubType: item.inventoryItemType === 'measured' ? 'independent' : null,
         requestedBy: currentUser ? currentUser.uid : '',
         requestedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
         status: 'pending',
@@ -1173,28 +1444,43 @@
       var invOptions = invItems.length ? '<option value="">-- Select Inventory Item (Optional) --</option>' + invItems.map(function(i) { return '<option value="' + i.id + '" data-name="' + i.name + '" data-category="' + i.category + '" data-type="' + i.itemType + '">' + i.name + ' (' + i.itemType.replace(/_/g, ' ') + ')</option>'; }).join('') : '<option value="">No inventory items available</option>';
       var invTypes = ['general', 'fashion', 'pack_bundle', 'measured'];
       var typeOptions = invTypes.map(function(t) { return '<option value="' + t + '">' + t.replace(/_/g, ' ') + '</option>'; }).join('');
-      showModal('Add Store Item', '<div class="form-group"><label>Link to Inventory (Optional)</label><select class="form-control" id="storeLinkedInventory" style="width:100%;" onchange="populateFromInventory()">' + invOptions + '</select></div><div class="form-row"><div class="form-group"><label>Item Name *</label><input class="form-control" id="storeItemName"></div><div class="form-group"><label>Category *</label><div style="display:flex;gap:8px;"><select class="form-control" id="storeItemCategory">' + categories.map(function(c) { return '<option value="' + c + '">' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select><button class="btn btn-outline btn-sm" onclick="showAddCategoryModal()" type="button"><i class="fas fa-plus"></i></button></div></div></div><div class="form-row"><div class="form-group"><label>Unit Qty *</label><input type="number" class="form-control" id="storeUnitQty" value="0" min="1"></div><div class="form-group"><label>Cost/Unit ₦ *</label><input type="number" class="form-control" id="storeUnitCost" value="0" step="0.01" min="0"></div></div><div class="form-row"><div class="form-group"><label>Inventory Type *</label><select class="form-control" id="storeInvType">' + typeOptions + '</select></div><div class="form-group"><label>Threshold</label><input type="number" class="form-control" id="storeThreshold" value="5" min="1"></div></div><div style="display:flex;gap:10px;"><button class="btn btn-primary" onclick="addStoreItem()"><i class="fas fa-plus"></i> Add</button><button class="btn btn-outline" onclick="hideModal()">Cancel</button></div>');
+      showModal('Add Store Item', '<div class="form-group"><label>Link to Inventory (Optional)</label><select class="form-control" id="storeLinkedInventory" style="width:100%;" onchange="populateFromInventory()">' + invOptions + '</select></div><div class="form-row"><div class="form-group"><label>Item Name *</label><input class="form-control" id="storeItemName"></div><div class="form-group"><label>Category *</label><div style="display:flex;gap:8px;"><select class="form-control" id="storeItemCategory">' + categories.map(function(c) { return '<option value="' + c + '">' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select><button class="btn btn-outline btn-sm" onclick="showAddCategoryModal()" type="button"><i class="fas fa-plus"></i></button></div></div></div><div id="storeStandardQtyFields" class="form-row"><div class="form-group"><label>Unit Qty *</label><input type="number" class="form-control" id="storeUnitQty" value="0" min="1"></div><div class="form-group"><label>Cost/Unit ₦ *</label><input type="number" class="form-control" id="storeUnitCost" value="0" step="0.01" min="0"></div></div><div id="storeMeasuredQtyFields" style="display:none;"><div class="form-row"><div class="form-group"><label>Yard Quantity</label><input type="number" class="form-control" id="storeYardQty" value="0" min="0"></div><div class="form-group"><label>Yard Cost ₦</label><input type="number" class="form-control" id="storeYardCost" value="0" min="0" step="0.01"></div></div><div class="form-row"><div class="form-group"><label>Bundle Quantity</label><input type="number" class="form-control" id="storeBundleQty" value="0" min="0"></div><div class="form-group"><label>Bundle Cost ₦</label><input type="number" class="form-control" id="storeBundleCost" value="0" min="0" step="0.01"></div></div></div><div class="form-row"><div class="form-group"><label>Inventory Type *</label><select class="form-control" id="storeInvType" onchange="window.toggleStoreMeasuredFields()">' + typeOptions + '</select></div><div class="form-group"><label>Threshold</label><input type="number" class="form-control" id="storeThreshold" value="5" min="1"></div></div><div style="display:flex;gap:10px;"><button class="btn btn-primary" onclick="addStoreItem()"><i class="fas fa-plus"></i> Add</button><button class="btn btn-outline" onclick="hideModal()">Cancel</button></div>');
+      window.toggleStoreMeasuredFields();
       setTimeout(function() { if ($.fn.select2) $('#storeLinkedInventory').select2({ placeholder: 'Search inventory...', allowClear: true, width: '100%', dropdownParent: $('#modalOverlay') }); }, 150);
     };
 
-    window.populateFromInventory = function() { var select = document.getElementById('storeLinkedInventory'); if (!select || !select.value) return; var option = select.options[select.selectedIndex]; var nameEl = document.getElementById('storeItemName'), catEl = document.getElementById('storeItemCategory'), typeEl = document.getElementById('storeInvType'); if (nameEl) nameEl.value = option.getAttribute('data-name') || ''; if (catEl) catEl.value = option.getAttribute('data-category') || ''; if (typeEl) typeEl.value = option.getAttribute('data-type') || 'general'; };
+    window.toggleStoreMeasuredFields = function() { var measured = document.getElementById('storeInvType') && document.getElementById('storeInvType').value === 'measured'; var standard = document.getElementById('storeStandardQtyFields'), pools = document.getElementById('storeMeasuredQtyFields'); if (standard) standard.style.display = measured ? 'none' : 'flex'; if (pools) pools.style.display = measured ? 'block' : 'none'; };
+
+    window.populateFromInventory = function() { var select = document.getElementById('storeLinkedInventory'); if (!select || !select.value) return; var option = select.options[select.selectedIndex]; var nameEl = document.getElementById('storeItemName'), catEl = document.getElementById('storeItemCategory'), typeEl = document.getElementById('storeInvType'); if (nameEl) nameEl.value = option.getAttribute('data-name') || ''; if (catEl) catEl.value = option.getAttribute('data-category') || ''; if (typeEl) typeEl.value = option.getAttribute('data-type') || 'general'; window.toggleStoreMeasuredFields(); };
 
     window.addStoreItem = async function() {
       var name = (document.getElementById('storeItemName') ? document.getElementById('storeItemName').value.trim() : ''),
           category = (document.getElementById('storeItemCategory') ? document.getElementById('storeItemCategory').value : 'other'),
-          unitQty = parseInt(document.getElementById('storeUnitQty') ? document.getElementById('storeUnitQty').value : 0) || 0,
-          unitCost = parseFloat(document.getElementById('storeUnitCost') ? document.getElementById('storeUnitCost').value : 0) || 0,
           invType = (document.getElementById('storeInvType') ? document.getElementById('storeInvType').value : 'general'),
           threshold = parseInt(document.getElementById('storeThreshold') ? document.getElementById('storeThreshold').value : 5) || 5;
+      var measured = invType === 'measured';
+      var unitQty = measured ? 0 : (parseInt(document.getElementById('storeUnitQty') ? document.getElementById('storeUnitQty').value : 0) || 0);
+      var unitCost = parseFloat(document.getElementById('storeUnitCost') ? document.getElementById('storeUnitCost').value : 0) || 0;
+      var yardQty = parseInt(document.getElementById('storeYardQty') ? document.getElementById('storeYardQty').value : 0) || 0;
+      var bundleQty = parseInt(document.getElementById('storeBundleQty') ? document.getElementById('storeBundleQty').value : 0) || 0;
+      var yardCost = parseFloat(document.getElementById('storeYardCost') ? document.getElementById('storeYardCost').value : 0) || 0;
+      var bundleCost = parseFloat(document.getElementById('storeBundleCost') ? document.getElementById('storeBundleCost').value : 0) || 0;
       if (!name) { showToast('Name required', 'error'); return; }
-      if (unitQty <= 0) { showToast('Qty > 0', 'error'); return; }
-      if (unitCost <= 0) { showToast('Cost > 0', 'error'); return; }
+      if (measured ? (yardQty + bundleQty <= 0) : unitQty <= 0) { showToast(measured ? 'Enter a Yard and/or Bundle quantity' : 'Qty > 0', 'error'); return; }
+      if (measured ? ((yardQty > 0 && yardCost <= 0) || (bundleQty > 0 && bundleCost <= 0)) : unitCost <= 0) { showToast('Enter a valid cost for each stock pool', 'error'); return; }
       showPinModal('Confirm Add', 'add: ' + name, async function() {
         try {
           var linkedInventoryId = document.getElementById('storeLinkedInventory') ? document.getElementById('storeLinkedInventory').value : '';
           var linkedInventoryName = '';
           if (linkedInventoryId) { var linkedInv = allInventoryItems.find(function(i) { return i.id === linkedInventoryId; }); linkedInventoryName = linkedInv ? (linkedInv.name || '') : ''; }
-          await addDoc(collection(db, 'store_items'), { name, category, unitQty, unitCost, inventoryItemType: invType, threshold, status: unitQty <= threshold ? 'low' : 'available', linkedInventoryId: linkedInventoryId || null, linkedInventoryName: linkedInventoryName || null, createdBy: currentUser ? currentUser.uid : '', createdByName: userData ? (userData.fullName || 'Staff') : 'Staff', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          var openingStoreTransactionId = createAccountingTransactionId('STORE-OPENING');
+          var storeItemRef = doc(db, 'store_items', openingStoreTransactionId);
+          var storeOpeningBatch = writeBatch(db);
+          storeOpeningBatch.set(storeItemRef, { name: name, category: category, unitQty: unitQty, unitCost: unitCost, yardQty: measured ? yardQty : 0, bundleQty: measured ? bundleQty : 0, yardCost: measured ? yardCost : 0, bundleCost: measured ? bundleCost : 0, inventoryItemType: invType, measuredSubType: measured ? 'independent' : null, threshold: threshold, status: (measured ? yardQty + bundleQty : unitQty) <= threshold ? 'low' : 'available', linkedInventoryId: linkedInventoryId || null, linkedInventoryName: linkedInventoryName || null, createdBy: currentUser ? currentUser.uid : '', createdByName: userData ? (userData.fullName || 'Staff') : 'Staff', createdAt: serverTimestamp(), updatedAt: serverTimestamp(), openingTransactionId: openingStoreTransactionId });
+          var storeOpeningMovement = linkAccountingMovement({ itemId: storeItemRef.id, itemName: name, itemType: invType, movementType: 'initial', change: measured ? { yard: yardQty, bundle: bundleQty } : { unit: unitQty }, beforeUnit: 0, afterUnit: unitQty, beforeYard: 0, afterYard: measured ? yardQty : 0, beforeBundle: 0, afterBundle: measured ? bundleQty : 0, reference: 'Store opening stock', performedBy: currentUser?.uid || '', performedByName: userData?.fullName || 'Staff', note: 'Original opening stock in Store.' }, openingStoreTransactionId, 'store_opening_stock', 'supplier', 'store');
+          storeOpeningBatch.set(doc(db, 'stock_movements', openingStoreTransactionId + '_movement_000'), Object.assign({}, storeOpeningMovement, { performedAt: serverTimestamp() }));
+          storeOpeningBatch.set(doc(db, 'business_transactions', openingStoreTransactionId), accountingTransactionDocument({ transactionId: openingStoreTransactionId, transactionType: 'store_opening_stock', status: 'completed', sourcePage: 'store.html', sourceCollection: 'store_items', sourceDocumentId: storeItemRef.id, reference: 'Store opening stock: ' + name, items: [{ itemId: storeItemRef.id, itemName: name, quantity: measured ? yardQty + bundleQty : unitQty }], locations: ['store'], performedBy: currentUser?.uid || '', performedByName: userData?.fullName || 'Staff', note: 'Original Store opening stock.', serverTimestamp }));
+          await storeOpeningBatch.commit();
           showToast('Added!', 'success'); hideModal();
         } catch (e) { showToast('Failed: ' + e.message, 'error'); }
       }, 'attendant');
@@ -1204,19 +1490,42 @@
       var item = storeItems.find(function(i) { return i.id === id; }); if (!item) return;
       var linkedOptions = '<option value="">-- None --</option>';
       allInventoryItems.forEach(function(inv) { var selected = inv.id === item.linkedInventoryId ? ' selected' : ''; linkedOptions += '<option value="' + inv.id + '"' + selected + '>' + (inv.name || '-') + '</option>'; });
-      showModal('Edit: ' + item.name, '<div class="form-group"><label>Name</label><input class="form-control" value="' + (item.name || '') + '" readonly></div><div class="form-row"><div class="form-group"><label>Unit Qty</label><input type="number" class="form-control" id="editUnitQty" value="' + (item.unitQty || 0) + '" min="0"></div><div class="form-group"><label>Unit Cost ₦</label><input type="number" class="form-control" id="editUnitCost" value="' + (item.unitCost || 0) + '" step="0.01" min="0"></div></div><div class="form-row"><div class="form-group"><label>Threshold</label><input type="number" class="form-control" id="editThreshold" value="' + (item.threshold || 5) + '" min="1"></div><div class="form-group"><label>Type</label><input class="form-control" value="' + (item.inventoryItemType || 'general').replace(/_/g, ' ') + '" readonly></div></div><div class="form-group"><label>Linked Inventory</label><select class="form-control" id="editLinkedInventory" style="width:100%;">' + linkedOptions + '</select></div><div style="display:flex;gap:10px;"><button class="btn btn-primary" onclick="saveStoreEdit(\'' + id + '\')"><i class="fas fa-save"></i> Save</button><button class="btn btn-outline" onclick="hideModal()">Cancel</button></div>');
+      var measured = item.inventoryItemType === 'measured';
+      var qtyFields = measured
+        ? '<div class="form-row"><div class="form-group"><label>Yard Qty</label><input type="number" class="form-control" id="editYardQty" value="' + safeNumber(item.yardQty, 0) + '" min="0"></div><div class="form-group"><label>Yard Cost ₦</label><input type="number" class="form-control" id="editYardCost" value="' + safeNumber(item.yardCost, item.unitCost || 0) + '" min="0" step="0.01"></div></div><div class="form-row"><div class="form-group"><label>Bundle Qty</label><input type="number" class="form-control" id="editBundleQty" value="' + safeNumber(item.bundleQty, 0) + '" min="0"></div><div class="form-group"><label>Bundle Cost ₦</label><input type="number" class="form-control" id="editBundleCost" value="' + safeNumber(item.bundleCost, 0) + '" min="0" step="0.01"></div></div>'
+        : '<div class="form-row"><div class="form-group"><label>Unit Qty</label><input type="number" class="form-control" id="editUnitQty" value="' + (item.unitQty || 0) + '" min="0"></div><div class="form-group"><label>Unit Cost ₦</label><input type="number" class="form-control" id="editUnitCost" value="' + (item.unitCost || 0) + '" step="0.01" min="0"></div></div>';
+      showModal('Edit: ' + item.name, '<div class="form-group"><label>Name</label><input class="form-control" value="' + (item.name || '') + '" readonly></div>' + qtyFields + '<div class="form-row"><div class="form-group"><label>Threshold</label><input type="number" class="form-control" id="editThreshold" value="' + (item.threshold || 5) + '" min="1"></div><div class="form-group"><label>Type</label><input class="form-control" value="' + (item.inventoryItemType || 'general').replace(/_/g, ' ') + '" readonly></div></div><div class="form-group"><label>Linked Inventory</label><select class="form-control" id="editLinkedInventory" style="width:100%;">' + linkedOptions + '</select></div><div style="display:flex;gap:10px;"><button class="btn btn-primary" onclick="saveStoreEdit(' + "'" + id + "'" + ')"><i class="fas fa-save"></i> Save</button><button class="btn btn-outline" onclick="hideModal()">Cancel</button></div>');
       setTimeout(function() { if ($.fn.select2) $('#editLinkedInventory').select2({ placeholder: 'Search...', allowClear: true, width: '100%', dropdownParent: $('#modalOverlay') }); }, 150);
     };
 
     window.saveStoreEdit = async function(id) {
-      var unitQty = parseInt(document.getElementById('editUnitQty') ? document.getElementById('editUnitQty').value : 0) || 0,
-          unitCost = parseFloat(document.getElementById('editUnitCost') ? document.getElementById('editUnitCost').value : 0) || 0,
-          threshold = parseInt(document.getElementById('editThreshold') ? document.getElementById('editThreshold').value : 5) || 5,
-          linkedInventoryId = document.getElementById('editLinkedInventory') ? document.getElementById('editLinkedInventory').value : '',
-          linkedInventoryName = '';
-      if (linkedInventoryId) { var linkedInv = allInventoryItems.find(function(i) { return i.id === linkedInventoryId; }); linkedInventoryName = linkedInv ? (linkedInv.name || '') : ''; }
+      var item = storeItems.find(function(i) { return i.id === id; }); if (!item) return;
+      var measured = item.inventoryItemType === 'measured';
+      var unitQty = measured ? 0 : (parseInt(document.getElementById('editUnitQty') ? document.getElementById('editUnitQty').value : 0) || 0);
+      var unitCost = parseFloat(document.getElementById('editUnitCost') ? document.getElementById('editUnitCost').value : 0) || 0;
+      var yardQty = parseInt(document.getElementById('editYardQty') ? document.getElementById('editYardQty').value : 0) || 0;
+      var bundleQty = parseInt(document.getElementById('editBundleQty') ? document.getElementById('editBundleQty').value : 0) || 0;
+      var yardCost = parseFloat(document.getElementById('editYardCost') ? document.getElementById('editYardCost').value : 0) || 0;
+      var bundleCost = parseFloat(document.getElementById('editBundleCost') ? document.getElementById('editBundleCost').value : 0) || 0;
+      var threshold = parseInt(document.getElementById('editThreshold') ? document.getElementById('editThreshold').value : 5) || 5;
+      if (measured && yardQty + bundleQty <= 0) { showToast('At least one measured pool must contain stock', 'error'); return; }
+      var linkedInventoryId = document.getElementById('editLinkedInventory') ? document.getElementById('editLinkedInventory').value : '', linkedInventoryName = '';
+      if (linkedInventoryId) { var linkedInv = allInventoryItems.find(function(inv) { return inv.id === linkedInventoryId; }); linkedInventoryName = linkedInv ? (linkedInv.name || '') : ''; }
+      var total = measured ? yardQty + bundleQty : unitQty;
       showPinModal('Confirm Edit', 'save changes', async function() {
-        try { await updateDoc(doc(db, 'store_items', id), { unitQty, unitCost, threshold, linkedInventoryId: linkedInventoryId || null, linkedInventoryName: linkedInventoryName || null, status: unitQty <= threshold ? 'low' : 'available', updatedAt: serverTimestamp() }); showToast('Updated!', 'success'); hideModal(); } catch (e) { showToast('Failed: ' + e.message, 'error'); }
+        try {
+          var storeCorrectionId = createAccountingTransactionId('STORE-CORRECTION');
+          await runTransaction(db, async function(tx) {
+            var ref = doc(db, 'store_items', id), snap = await tx.get(ref);
+            if (!snap.exists()) throw new Error('Store item no longer exists.');
+            var before = snap.data() || {};
+            var delta = measured ? { yard: yardQty - safeNumber(before.yardQty,0), bundle: bundleQty - safeNumber(before.bundleQty,0) } : { unit: unitQty - safeNumber(before.unitQty,0) };
+            tx.update(ref, { unitQty: unitQty, unitCost: unitCost, yardQty: measured ? yardQty : 0, bundleQty: measured ? bundleQty : 0, yardCost: measured ? yardCost : 0, bundleCost: measured ? bundleCost : 0, measuredSubType: measured ? 'independent' : null, threshold: threshold, linkedInventoryId: linkedInventoryId || null, linkedInventoryName: linkedInventoryName || null, status: total <= threshold ? 'low' : 'available', updatedAt: serverTimestamp(), lastInventoryOperationId: storeCorrectionId });
+            tx.set(doc(db, 'stock_movements', storeCorrectionId + '_movement_000'), Object.assign({}, linkAccountingMovement({ itemId:id, itemName:before.name || item.name, itemType:item.inventoryItemType || 'general', movementType:'manual_edit', change:delta, beforeUnit:safeNumber(before.unitQty,0), afterUnit:unitQty, beforeYard:safeNumber(before.yardQty,0), afterYard:measured?yardQty:0, beforeBundle:safeNumber(before.bundleQty,0), afterBundle:measured?bundleQty:0, reference:'Store stock correction', reason:'manual_edit', note:'Quantity changed from the Store edit screen.', performedBy:currentUser?.uid||'', performedByName:userData?.fullName||'Staff' }, storeCorrectionId, 'store_stock_correction', 'store', 'store'), { performedAt:serverTimestamp() }));
+            tx.set(doc(db, 'business_transactions', storeCorrectionId), accountingTransactionDocument({ transactionId:storeCorrectionId, transactionType:'store_stock_correction', status:'completed', sourcePage:'store.html', sourceCollection:'store_items', sourceDocumentId:id, reference:before.name || item.name, items:[{itemId:id,itemName:before.name || item.name,change:delta}], locations:['store'], performedBy:currentUser?.uid||'', performedByName:userData?.fullName||'Staff', note:'Manual Store quantity correction.', serverTimestamp }));
+          });
+          showToast('Updated and recorded in stock history!', 'success'); hideModal();
+        } catch (e) { showToast('Failed: ' + e.message, 'error'); }
       }, 'attendant');
     };
 
@@ -1264,8 +1573,8 @@
     };
 
     window.exportData = function(format) {
-      var h = ['Name', 'Category', 'Type', 'Units', 'Unit Cost', 'Total Value', 'Status'];
-      var rows = storeItems.map(function(i) { return [i.name || '', i.category || '', (i.inventoryItemType || 'general').replace(/_/g, ' '), i.unitQty || 0, i.unitCost || 0, (i.unitQty || 0) * (i.unitCost || 0), getStoreItemStatus(i)]; });
+      var h = ['Name', 'Category', 'Type', 'Units', 'Yards', 'Bundles', 'Unit Cost', 'Yard Cost', 'Bundle Cost', 'Total Value', 'Status'];
+      var rows = storeItems.map(function(i) { var measured = i.inventoryItemType === 'measured'; var value = measured ? safeNumber(i.yardQty, 0) * safeNumber(i.yardCost, i.unitCost || 0) + safeNumber(i.bundleQty, 0) * safeNumber(i.bundleCost, 0) : (i.unitQty || 0) * (i.unitCost || 0); return [i.name || '', i.category || '', (i.inventoryItemType || 'general').replace(/_/g, ' '), i.unitQty || 0, i.yardQty || 0, i.bundleQty || 0, i.unitCost || 0, i.yardCost || 0, i.bundleCost || 0, value, getStoreItemStatus(i)]; });
       var csv = [h.join(','), ...rows.map(function(r) { return r.map(function(c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(','); })].join('\n');
       var blob = new Blob([csv], { type: 'text/csv' });
       var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'store_' + new Date().toISOString().split('T')[0] + '.csv'; a.click();
@@ -1283,7 +1592,7 @@
 
       unsubscribes.push(onSnapshot(collection(db, 'store_items'), function(snap) {
         storeItems = snap.docs.map(function(d) {
-          return { id: d.id, name: d.data().name || '', category: d.data().category || '', unitQty: safeNumber(d.data().unitQty, 0), unitCost: safeNumber(d.data().unitCost, 0), inventoryItemType: d.data().inventoryItemType || 'general', threshold: safeNumber(d.data().threshold, 5), status: d.data().status || 'available', linkedInventoryId: d.data().linkedInventoryId || null, linkedInventoryName: d.data().linkedInventoryName || null };
+          return { id: d.id, name: d.data().name || '', category: d.data().category || '', unitQty: safeNumber(d.data().unitQty, 0), packQty: safeNumber(d.data().packQty, 0), packSize: Math.max(1, parseInt(d.data().packSize || d.data().unitsPerBulk || 12,10) || 12), looseUnitQty: safeNumber(d.data().looseUnitQty, 0), unitCost: safeNumber(d.data().unitCost, 0), yardQty: safeNumber(d.data().yardQty, 0), bundleQty: safeNumber(d.data().bundleQty, 0), yardCost: safeNumber(d.data().yardCost, safeNumber(d.data().unitCost, 0)), bundleCost: safeNumber(d.data().bundleCost, 0), inventoryItemType: d.data().inventoryItemType || 'general', threshold: safeNumber(d.data().threshold, 5), status: d.data().status || 'available', linkedInventoryId: d.data().linkedInventoryId || null, linkedInventoryName: d.data().linkedInventoryName || null };
         });
         storeItems.sort(function(a, b) { return (a.name || '').localeCompare(b.name || ''); });
         if (currentTab === 'stock') renderStoreStock();
@@ -1362,5 +1671,7 @@
 
     window.addEventListener('beforeunload', cleanup);
   </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

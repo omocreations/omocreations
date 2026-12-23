@@ -1543,14 +1543,36 @@
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
         import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, deleteDoc, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-        const firebaseConfig = {
-            apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-            authDomain: "fashion-46e5d.firebaseapp.com",
-            projectId: "fashion-46e5d",
-            storageBucket: "fashion-46e5d.firebasestorage.app",
-            messagingSenderId: "408062284317",
-            appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-        };
+        const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
@@ -3047,7 +3069,63 @@
         onAuthStateChanged(auth, async function(u) { if (!u) { window.location.href = 'auth.html'; return; } currentUser = u; try { const snap = await getDoc(doc(db, 'users', u.uid)); if (!snap.exists() || snap.data().status !== 'active') { await signOut(auth); window.location.href = 'auth.html'; return; } userData = snap.data(); if (isAdmin()) revenueRevealed = true; document.getElementById('userName').textContent = (userData.fullName || 'Staff').split(' ')[0]; document.getElementById('userRole').textContent = (userData.role || '').replace('_', ' '); document.getElementById('userAvatar').textContent = (userData.fullName || 'A').charAt(0).toUpperCase(); document.getElementById('currentDate').textContent = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); buildSidebar(); await loadCategories(); loadInventory(); await logAudit('view_inventory', 'Viewed inventory'); } catch (e) { showToast('Error', 'error'); } });
         window.addEventListener('beforeunload', cleanup);
 
-        function buildSidebar() { const nav = document.getElementById('sidebarNav'); if (!nav) return; const dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html'; let navHTML = '<div class="nav-section"><div class="nav-section-title">MAIN</div><button class="nav-item" onclick="navigateTo(\'' + dashboardLink + '\')"><i class="fas fa-chart-pie"></i><span>Dashboard</span></button><button class="nav-item active"><i class="fas fa-box"></i><span>Inventory</span></button><button class="nav-item" onclick="navigateTo(\'store.html\')"><i class="fas fa-store"></i><span>Store</span></button><button class="nav-item" onclick="navigateTo(\'sales.html\')"><i class="fas fa-cash-register"></i><span>Sales</span></button><button class="nav-item" onclick="navigateTo(\'purchases.html\')"><i class="fas fa-shopping-cart"></i><span>Purchases</span></button><button class="nav-item" onclick="navigateTo(\'customers.html\')"><i class="fas fa-users"></i><span>Customers</span></button></div>'; if (isAdmin()) { navHTML += '<div class="nav-section"><div class="nav-section-title">MANAGEMENT</div><button class="nav-item" onclick="navigateTo(\'staff-management.html\')"><i class="fas fa-users-cog"></i><span>Staff</span></button><button class="nav-item" onclick="navigateTo(\'approvals.html\')"><i class="fas fa-check-circle"></i><span>Approvals</span></button><button class="nav-item" onclick="navigateTo(\'announcements.html\')"><i class="fas fa-bullhorn"></i><span>Announcements</span></button><button class="nav-item" onclick="navigateTo(\'orders-admin.html\')"><i class="fas fa-clipboard-list"></i><span>Orders</span></button><button class="nav-item" onclick="navigateTo(\'finance.html\')"><i class="fas fa-chart-line"></i><span>Finance</span></button><button class="nav-item" onclick="navigateTo(\'audit.html\')"><i class="fas fa-history"></i><span>Audit</span></button></div>'; } navHTML += '<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>'; nav.innerHTML = navHTML; document.getElementById('logoutBtn')?.addEventListener('click', async function() { try { await logAudit('logout', 'Logged out'); } catch (e) {} await signOut(auth); window.location.href = 'auth.html'; }); }
+        function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() { const nav = document.getElementById('sidebarNav'); if (!nav) return; const dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html'; let navHTML = '<div class="nav-section"><div class="nav-section-title">MAIN</div><button class="nav-item" onclick="navigateTo(\'' + dashboardLink + '\')"><i class="fas fa-chart-pie"></i><span>Dashboard</span></button><button class="nav-item active"><i class="fas fa-box"></i><span>Inventory</span></button><button class="nav-item" onclick="navigateTo(\'store.html\')"><i class="fas fa-store"></i><span>Store</span></button><button class="nav-item" onclick="navigateTo(\'sales.html\')"><i class="fas fa-cash-register"></i><span>Sales</span></button><button class="nav-item" onclick="navigateTo(\'purchases.html\')"><i class="fas fa-shopping-cart"></i><span>Purchases</span></button><button class="nav-item" onclick="navigateTo(\'customers.html\')"><i class="fas fa-users"></i><span>Customers</span></button></div>'; if (isAdmin()) { navHTML += '<div class="nav-section"><div class="nav-section-title">MANAGEMENT</div><button class="nav-item" onclick="navigateTo(\'staff-management.html\')"><i class="fas fa-users-cog"></i><span>Staff</span></button><button class="nav-item" onclick="navigateTo(\'approvals.html\')"><i class="fas fa-check-circle"></i><span>Approvals</span></button><button class="nav-item" onclick="navigateTo(\'announcements.html\')"><i class="fas fa-bullhorn"></i><span>Announcements</span></button><button class="nav-item" onclick="navigateTo(\'orders-admin.html\')"><i class="fas fa-clipboard-list"></i><span>Orders</span></button><button class="nav-item" onclick="navigateTo(\'finance.html\')"><i class="fas fa-chart-line"></i><span>Finance</span></button><button class="nav-item" onclick="navigateTo(\'audit.html\')"><i class="fas fa-history"></i><span>Audit</span></button></div>'; } navHTML += '<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>'; nav.innerHTML = navHTML; document.getElementById('logoutBtn')?.addEventListener('click', async function() { try { await logAudit('logout', 'Logged out'); } catch (e) {} await signOut(auth); window.location.href = 'auth.html'; }); }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'backup-inventory.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
     </script>
 </body>
 </html>

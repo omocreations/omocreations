@@ -205,6 +205,7 @@
       .modal { padding:20px; border-radius:20px; }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -326,15 +327,38 @@
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, setDoc, increment, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createAccountingTransactionId, accountingTransactionDocument, linkAccountingMovement } from './accounting-core.js';
 
-  const firebaseConfig = {
-    apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-    authDomain: "fashion-46e5d.firebaseapp.com",
-    projectId: "fashion-46e5d",
-    storageBucket: "fashion-46e5d.firebasestorage.app",
-    messagingSenderId: "408062284317",
-    appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-  };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -361,8 +385,8 @@
   function escapeHtml(str) { if (!str) return ''; return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;'); }
   function formatCurrency(n) { return '₦' + (safeNumber(n, 0)).toLocaleString(); }
   function formatDate(d) { if (!d) return '-'; var date; if (typeof d === 'string') date = new Date(d); else if (d.toDate) date = d.toDate(); else if (d.seconds) date = new Date(d.seconds * 1000); else if (d instanceof Date) date = d; else date = new Date(); return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' + date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
-  function getSizeLabel(size) { var labels = { '1': 'Unit', '0.5': '½', '0.25': '¼', 'half': '½', 'quarter': '¼', 'pack': 'Pack', 'bundle': 'Bundle' }; return labels[size] || 'Unit'; }
-  function getItemTypeLabel(type) { var labels = { fashion: '👗', pack_bundle: '📦', measured: '📏', general: '🔧' }; return labels[type] || '🔧'; }
+  function getSizeLabel(size) { var labels = { '1': 'Unit', '0.5': '½', '0.25': '¼', 'half': '½', 'quarter': '¼', 'pack': 'Pack', 'bundle': 'Bundle', 'yard': 'Yard' }; return labels[size] || 'Unit'; }
+  function getItemTypeLabel(type) { var labels = { fashion: '👗', pack_bundle: '📦', measured: '📏 Measurement', general: '🔧' }; return labels[type] || '🔧'; }
 
   // ============================================
   // DEBUG SYSTEM
@@ -491,19 +515,26 @@
   function getAvailableStock(item, size) {
     if (size === '0.5' || size === '½' || size === 'half') return safeNumber(item.halfQty, 0);
     if (size === '0.25' || size === '¼' || size === 'quarter') return safeNumber(item.quarterQty, 0);
-    if (size === 'pack') return safeNumber(item.packQty, 0);
+    if (size === 'pack') return item.itemType === 'pack_bundle' ? Math.floor(safeNumber(item.unitQty, 0) / Math.max(1, parseInt(item.packSize, 10) || 12)) : safeNumber(item.packQty, 0);
     if (size === 'bundle') return safeNumber(item.bundleQty, 0);
+    if (size === 'yard') return safeNumber(item.yardQty, 0);
     return safeNumber(item.unitQty, 0);
   }
 
   function getDeductQuantity(item, size, qty) {
     if (size === 'pack') return qty * (parseInt(item.packSize) || 12);
-    if (size === 'bundle') return qty * (parseInt(item.bundleSize) || 50);
+    if (size === 'bundle') return item.itemType === 'measured' ? qty : qty * (parseInt(item.bundleSize) || 50);
+    if (size === 'yard') return qty;
     return qty;
   }
 
   function getSizeOptions(item) {
     var opts = [];
+    if (item && item.itemType === 'measured') {
+      if (safeNumber(item.pricePerYard, 0) > 0) opts.push({ value: 'yard', label: '📏 Yard' });
+      if (safeNumber(item.bundlePrice, 0) > 0) opts.push({ value: 'bundle', label: '📦 Bundle' });
+      return opts;
+    }
     if (safeNumber(item.unitPrice, 0) > 0) opts.push({ value: '1', label: '1 (Unit)' });
     if (safeNumber(item.halfPrice, 0) > 0) opts.push({ value: '0.5', label: '½ (Half)' });
     if (safeNumber(item.quarterPrice, 0) > 0) opts.push({ value: '0.25', label: '¼ (Quarter)' });
@@ -588,9 +619,9 @@
   async function loadData() {
     try {
       var stockSnap = await getDocs(collection(db, 'stock_items'));
-      allStockItems = stockSnap.docs.map(function(d) { var data = d.data(); var unitQty = safeNumber(data.unitQty || data.quantityAvailable, 0); var packSize = parseInt(data.packSize || 12); var bundleSize = parseInt(data.bundleSize || 50); return { id: d.id, name: data.name || '', category: data.category || '', itemType: data.itemType || 'general', unitQty: unitQty, unitPrice: safeNumber(data.unitPrice, 0), halfQty: safeNumber(data.halfQty, 0), halfPrice: safeNumber(data.halfPrice, 0), quarterQty: safeNumber(data.quarterQty, 0), quarterPrice: safeNumber(data.quarterPrice, 0), packSize: packSize, packQty: safeNumber(data.packQty, 0) || Math.floor(unitQty / packSize), packPrice: safeNumber(data.packPrice, 0), bundleSize: bundleSize, bundleQty: safeNumber(data.bundleQty, 0) || Math.floor(unitQty / bundleSize), bundlePrice: safeNumber(data.bundlePrice, 0), threshold: safeNumber(data.threshold, 10) }; });
+      allStockItems = stockSnap.docs.map(function(d) { var data = d.data(); var unitQty = safeNumber(data.unitQty !== undefined ? data.unitQty : data.quantityAvailable, 0); var packSize = parseInt(data.packSize || 12); var bundleSize = parseInt(data.bundleSize || 50); return { id: d.id, name: data.name || '', category: data.category || '', itemType: data.itemType || 'general', measuredSubType: data.measuredSubType || 'yard', unitQty: unitQty, unitPrice: safeNumber(data.unitPrice, 0), halfQty: safeNumber(data.halfQty, 0), halfPrice: safeNumber(data.halfPrice, 0), quarterQty: safeNumber(data.quarterQty, 0), quarterPrice: safeNumber(data.quarterPrice, 0), packSize: packSize, packQty: data.itemType === 'pack_bundle' ? safeNumber(data.packQty, 0) : (data.packQty !== undefined ? safeNumber(data.packQty, 0) : 0), looseUnitQty: data.itemType === 'pack_bundle' ? Math.max(0, unitQty - safeNumber(data.packQty,0) * Math.max(1,packSize)) : unitQty, packPrice: safeNumber(data.packPrice, 0), bundleSize: bundleSize, bundleQty: data.bundleQty !== undefined ? safeNumber(data.bundleQty, 0) : (data.itemType === 'measured' && data.measuredSubType === 'bundle' ? unitQty : 0), bundlePrice: safeNumber(data.bundlePrice, 0), yardQty: data.yardQty !== undefined ? safeNumber(data.yardQty, 0) : (data.itemType === 'measured' && data.measuredSubType === 'yard' ? unitQty : 0), pricePerYard: safeNumber(data.pricePerYard, 0), threshold: safeNumber(data.threshold, 10) }; });
       var storeSnap = await getDocs(collection(db, 'store_items'));
-      allStoreItems = storeSnap.docs.map(function(d) { var data = d.data(); return { id: d.id, name: data.name || '', category: data.category || '', unitQty: safeNumber(data.unitQty, 0), unitCost: safeNumber(data.unitCost, 0), inventoryItemType: data.inventoryItemType || 'general', linkedInventoryId: data.linkedInventoryId || null, linkedInventoryName: data.linkedInventoryName || null }; });
+      allStoreItems = storeSnap.docs.map(function(d) { var data = d.data(); return { id: d.id, name: data.name || '', category: data.category || '', unitQty: safeNumber(data.unitQty, 0), packQty: safeNumber(data.packQty, 0), packSize: Math.max(1, parseInt(data.packSize || data.unitsPerBulk || 12,10) || 12), looseUnitQty: safeNumber(data.looseUnitQty, 0), unitCost: safeNumber(data.unitCost, 0), inventoryItemType: data.inventoryItemType || 'general', linkedInventoryId: data.linkedInventoryId || null, linkedInventoryName: data.linkedInventoryName || null }; });
       var salesSnap = await getDocs(query(collection(db, 'sales'), orderBy('createdAt', 'desc')));
       allSales = salesSnap.docs.map(function(d) { return Object.assign({ id: d.id, _synced: true }, d.data()); });
       var wsSnap = await getDocs(query(collection(db, 'wholesale_sales'), orderBy('createdAt', 'desc')));
@@ -738,10 +769,11 @@
     var stockOptionsHtml = '';
     allStockItems.forEach(function(si) {
       var label = getItemTypeLabel(si.itemType || 'general');
-      var totalStock = (si.unitQty || 0) + (si.halfQty || 0) + (si.quarterQty || 0);
-      var stockInfo = totalStock > 0 ? ' (' + totalStock + ' avail)' : ' (OUT OF STOCK)';
+      var totalStock = si.itemType === 'measured' ? (si.yardQty || 0) + (si.bundleQty || 0) : (si.unitQty || 0) + (si.halfQty || 0) + (si.quarterQty || 0);
+      var stockInfo = si.itemType === 'measured' ? ' (' + (si.yardQty || 0) + ' yds @ ' + formatCurrency(si.pricePerYard || 0) + ', ' + (si.bundleQty || 0) + ' bundles @ ' + formatCurrency(si.bundlePrice || 0) + ')' : (totalStock > 0 ? ' (' + totalStock + ' avail)' : ' (OUT OF STOCK)');
       var cssClass = totalStock <= 0 ? ' class="out-of-stock-option"' : '';
-      stockOptionsHtml += '<option value="' + si.id + '" data-name="' + escapeHtml(si.name||'') + '" data-price="' + (si.unitPrice||0) + '" data-halfprice="' + (si.halfPrice||0) + '" data-quarterprice="' + (si.quarterPrice||0) + '" data-packprice="' + (si.packPrice||0) + '" data-bundleprice="' + (si.bundlePrice||0) + '" data-packsize="' + (si.packSize||12) + '" data-bundlesize="' + (si.bundleSize||50) + '" data-unitstock="' + (si.unitQty||0) + '" data-halfstock="' + (si.halfQty||0) + '" data-quarterstock="' + (si.quarterQty||0) + '" data-packstock="' + (si.packQty||0) + '" data-bundlestock="' + (si.bundleQty||0) + '"' + cssClass + '>' + label + ' ' + escapeHtml(si.name||'') + ' - ' + formatCurrency(si.unitPrice||0) + ' ' + stockInfo + '</option>';
+      var displayPrice = si.itemType === 'measured' ? 'Yard ' + formatCurrency(si.pricePerYard || 0) + ' / Bundle ' + formatCurrency(si.bundlePrice || 0) : formatCurrency(si.unitPrice || 0);
+      stockOptionsHtml += '<option value="' + si.id + '" data-name="' + escapeHtml(si.name||'') + '" data-price="' + (si.unitPrice||0) + '" data-halfprice="' + (si.halfPrice||0) + '" data-quarterprice="' + (si.quarterPrice||0) + '" data-packprice="' + (si.packPrice||0) + '" data-bundleprice="' + (si.bundlePrice||0) + '" data-yardprice="' + (si.pricePerYard||0) + '" data-yardstock="' + (si.yardQty||0) + '" data-packsize="' + (si.packSize||12) + '" data-bundlesize="' + (si.bundleSize||50) + '" data-unitstock="' + (si.unitQty||0) + '" data-halfstock="' + (si.halfQty||0) + '" data-quarterstock="' + (si.quarterQty||0) + '" data-packstock="' + (si.packQty||0) + '" data-bundlestock="' + (si.bundleQty||0) + '"' + cssClass + '>' + label + ' ' + escapeHtml(si.name||'') + ' - ' + displayPrice + ' ' + stockInfo + '</option>';
     });
 
     var firstItem = allStockItems[0];
@@ -789,7 +821,9 @@
           halfPrice: parseFloat(opt.getAttribute('data-halfprice')) || 0, 
           quarterPrice: parseFloat(opt.getAttribute('data-quarterprice')) || 0, 
           packPrice: parseFloat(opt.getAttribute('data-packprice')) || 0, 
-          bundlePrice: parseFloat(opt.getAttribute('data-bundleprice')) || 0, 
+          bundlePrice: parseFloat(opt.getAttribute('data-bundleprice')) || 0,
+          itemType: (allStockItems.find(function(x){return x.id===selectEl.value;}) || {}).itemType,
+          pricePerYard: parseFloat(opt.getAttribute('data-yardprice')) || 0,
           packSize: parseInt(opt.getAttribute('data-packsize')) || 12, 
           bundleSize: parseInt(opt.getAttribute('data-bundlesize')) || 50 
         };
@@ -839,8 +873,9 @@
     else if (size === '0.25' && parseFloat(opt.getAttribute('data-quarterprice')) > 0) exPrice = parseFloat(opt.getAttribute('data-quarterprice'));
     else if (size === 'pack' && parseFloat(opt.getAttribute('data-packprice')) > 0) exPrice = parseFloat(opt.getAttribute('data-packprice'));
     else if (size === 'bundle' && parseFloat(opt.getAttribute('data-bundleprice')) > 0) exPrice = parseFloat(opt.getAttribute('data-bundleprice'));
+    else if (size === 'yard' && parseFloat(opt.getAttribute('data-yardprice')) > 0) exPrice = parseFloat(opt.getAttribute('data-yardprice'));
 
-    var stockKey = size === '0.5' ? 'halfstock' : size === '0.25' ? 'quarterstock' : size === 'pack' ? 'packstock' : size === 'bundle' ? 'bundlestock' : 'unitstock';
+    var stockKey = size === '0.5' ? 'halfstock' : size === '0.25' ? 'quarterstock' : size === 'pack' ? 'packstock' : size === 'bundle' ? 'bundlestock' : size === 'yard' ? 'yardstock' : 'unitstock';
     var availableStock = parseInt(opt.getAttribute('data-' + stockKey)) || 0;
     var hasStock = availableStock >= exQty;
 
@@ -972,6 +1007,7 @@
     var saleIdentifier = currentSale.id || currentSale._localId || '';
     var allItems = [];
     var hasItems = false;
+    var validationFailed = false;
     var needsExchange = false;
     var needsRefund = false;
     var needsStoreCredit = false;
@@ -991,7 +1027,7 @@
         if (isValid === 'false') {
           showToast('Insufficient stock for ' + action + ' item in row ' + (parseInt(card.getAttribute('data-item-index')) + 1), 'error');
           addDebugLog(action + ' validation failed for item ' + idx + ': insufficient stock', 'error');
-          hasItems = false;
+          validationFailed = true;
           return;
         }
         var panel = safeGetEl('exchangePanel-' + parseInt(card.getAttribute('data-item-index')));
@@ -1038,13 +1074,19 @@
             itemData.exchangeItemId = exSelect.value;
             itemData.exchangeItemName = exOpt ? exOpt.getAttribute('data-name') || '' : '';
             itemData.exchangeItemSize = exSize ? (exSize.value || '1') : '1';
-            itemData.exchangeItemQty = parseInt(exQty && exQty.value) || 1;
+            itemData.exchangeItemQty = parseInt(exQty && exQty.value, 10) || 0;
+            if (itemData.exchangeItemQty < 1) {
+              showToast('Exchange quantity must be at least 1.', 'error');
+              validationFailed = true;
+              return;
+            }
             itemData.exchangeItemSizeLabel = getSizeLabel(itemData.exchangeItemSize);
             var exPrice = parseFloat(exOpt ? exOpt.getAttribute('data-price') : 0) || 0;
             if (itemData.exchangeItemSize === '0.5' && parseFloat(exOpt && exOpt.getAttribute('data-halfprice')) > 0) exPrice = parseFloat(exOpt.getAttribute('data-halfprice'));
             else if (itemData.exchangeItemSize === '0.25' && parseFloat(exOpt && exOpt.getAttribute('data-quarterprice')) > 0) exPrice = parseFloat(exOpt.getAttribute('data-quarterprice'));
             else if (itemData.exchangeItemSize === 'pack' && parseFloat(exOpt && exOpt.getAttribute('data-packprice')) > 0) exPrice = parseFloat(exOpt.getAttribute('data-packprice'));
             else if (itemData.exchangeItemSize === 'bundle' && parseFloat(exOpt && exOpt.getAttribute('data-bundleprice')) > 0) exPrice = parseFloat(exOpt.getAttribute('data-bundleprice'));
+            else if (itemData.exchangeItemSize === 'yard' && parseFloat(exOpt && exOpt.getAttribute('data-yardprice')) > 0) exPrice = parseFloat(exOpt.getAttribute('data-yardprice'));
             itemData.exchangeItemPrice = exPrice;
           }
         }
@@ -1053,7 +1095,8 @@
       allItems.push(itemData);
     });
 
-    if (!hasItems) { if (allItems.length === 0) showToast('Select at least one item to return', 'error'); return; }
+    if (validationFailed) return;
+    if (!hasItems || allItems.length === 0) { showToast('Select at least one valid item to return', 'error'); return; }
     var reason = safeTrimVal('returnReason', '') || (safeTrimVal('returnReasonCustom', '') || 'Not specified');
     var saleDate = currentSale.createdAt; if (saleDate?.toDate) saleDate = saleDate.toDate(); else if (saleDate?.seconds) saleDate = new Date(saleDate.seconds * 1000); else if (typeof saleDate === 'string') saleDate = new Date(saleDate); else saleDate = new Date();
     var monthsSinceSale = (new Date().getFullYear() - saleDate.getFullYear()) * 12 + (new Date().getMonth() - saleDate.getMonth());
@@ -1070,9 +1113,78 @@
   async function processReturnsFinal(allItems, reason, saleIdentifier, needsRefund, needsExchange, needsStoreCredit, needsReplacement) {
     try {
       var returnNumber = await generateReturnNumber();
+      var returnTransactionId = createAccountingTransactionId('RETURN');
+      var originalTxnRef = currentSale.transactionId || currentSale.id || '';
+      var priorReturnsByItem = {};
+      if (originalTxnRef) {
+        var priorReturnsSnap = await getDocs(query(collection(db, 'returns'), where('originalTransactionId', '==', originalTxnRef)));
+        priorReturnsSnap.forEach(function(returnDoc) { (returnDoc.data().returnedItems || []).forEach(function(priorItem) { if (priorItem.condition === 'resellable') { var key = String(safeNumber(priorItem.originalIndex, -1)); priorReturnsByItem[key] = safeNumber(priorReturnsByItem[key], 0) + safeNumber(priorItem.returnedQuantity, 0); } }); });
+      }
       var batch = writeBatch(db);
       var movements = [];
       var returnItems = [];
+      var returnCostByLocation = { inventory: 0, store: 0 };
+      var returnCostValuationComplete = true;
+      var isWholesaleReturn = currentSale._type === 'wholesale' || !!currentSale.wholesalePackSize;
+      function restoreOriginalReturnedStock(item, movementSuffix) {
+        if (!item.id || item.isNonInventory || item.condition !== 'resellable') return;
+        var qty = safeNumber(item.returnedQuantity, 0);
+        if (qty <= 0) return;
+        if (!isWholesaleReturn) {
+          var normalStock = allStockItems.find(function(si) { return si.id === item.id; });
+          if (!normalStock) throw new Error('Original Inventory item is missing for return: ' + item.name + '. No stock was restored.');
+          var normalUpdate = { updatedAt: serverTimestamp() }, normalChange = {}, normalSize = item.size || '1';
+          var normalBeforeUnit = safeNumber(normalStock.unitQty, 0), normalAfterUnit = normalBeforeUnit;
+          var normalBeforeHalf = safeNumber(normalStock.halfQty, 0), normalAfterHalf = normalBeforeHalf;
+          var normalBeforeQuarter = safeNumber(normalStock.quarterQty, 0), normalAfterQuarter = normalBeforeQuarter;
+          var normalBeforeYard = safeNumber(normalStock.yardQty, 0), normalAfterYard = normalBeforeYard;
+          var normalBeforeBundle = safeNumber(normalStock.bundleQty, 0), normalAfterBundle = normalBeforeBundle;
+          var normalBeforePack = safeNumber(normalStock.packQty, 0), normalAfterPack = normalBeforePack;
+          if (normalSize === '0.5' || normalSize === '½') { normalAfterHalf = normalBeforeHalf + qty; normalUpdate.halfQty = normalAfterHalf; normalChange.half = qty; }
+          else if (normalSize === '0.25' || normalSize === '¼') { normalAfterQuarter = normalBeforeQuarter + qty; normalUpdate.quarterQty = normalAfterQuarter; normalChange.quarter = qty; }
+          else if (normalSize === 'pack') { var np = qty * (parseInt(normalStock.packSize) || 12); normalAfterPack = normalBeforePack + qty; normalUpdate.packQty = normalAfterPack; normalAfterUnit = normalBeforeUnit + np; normalUpdate.unitQty = normalAfterUnit; if (normalStock.itemType === 'pack_bundle') normalUpdate.looseUnitQty = Math.max(0, normalBeforeUnit - normalBeforePack * (parseInt(normalStock.packSize) || 12)); normalChange.unit = np; normalChange.pack = qty; normalChange.packEquivalent = qty; }
+          else if (normalSize === 'bundle' && normalStock.itemType === 'measured') { normalAfterBundle = normalBeforeBundle + qty; normalUpdate.bundleQty = normalAfterBundle; normalChange.bundle = qty; }
+          else if (normalSize === 'yard' && normalStock.itemType === 'measured') { normalAfterYard = normalBeforeYard + qty; normalUpdate.yardQty = normalAfterYard; normalChange.yard = qty; }
+          else if (normalSize === 'bundle') { var nb = qty * (parseInt(normalStock.bundleSize) || 50); normalAfterBundle = normalBeforeBundle + qty; normalAfterUnit = normalBeforeUnit + nb; normalUpdate.bundleQty = normalAfterBundle; normalUpdate.unitQty = normalAfterUnit; normalChange.unit = nb; normalChange.bundle = qty; }
+          else { normalAfterUnit = normalBeforeUnit + qty; normalUpdate.unitQty = normalAfterUnit; if (normalStock.itemType === 'pack_bundle') { var normalPackSize = Math.max(1, parseInt(normalStock.packSize,10) || 12); normalUpdate.looseUnitQty = Math.max(0, normalBeforeUnit - normalBeforePack * normalPackSize) + qty; } normalChange.unit = qty; normalChange.looseUnit = normalStock.itemType === 'pack_bundle' ? qty : undefined; }
+          batch.update(doc(db, 'stock_items', item.id), normalUpdate);
+          movements.push({ itemId: item.id, itemName: item.name, movementType: 'return_restock', change: normalChange, beforeUnit: normalBeforeUnit, afterUnit: normalAfterUnit, beforeHalf: normalBeforeHalf, afterHalf: normalAfterHalf, beforeQuarter: normalBeforeQuarter, afterQuarter: normalAfterQuarter, beforePack: normalBeforePack, afterPack: normalAfterPack, beforeLooseUnit: Math.max(0, normalBeforeUnit - normalBeforePack * (parseInt(normalStock.packSize) || 12)), afterLooseUnit: safeNumber(normalUpdate.looseUnitQty, Math.max(0, normalBeforeUnit - normalBeforePack * (parseInt(normalStock.packSize) || 12))), beforeYard: normalBeforeYard, afterYard: normalAfterYard, beforeBundle: normalBeforeBundle, afterBundle: normalAfterBundle, reference: 'Return ' + returnNumber + ' - Receipt ' + (currentSale.receiptNumber || ''), performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff', condition: item.condition });
+          return;
+        }
+        var soldItem = (currentSale.items || [])[safeNumber(item.originalIndex, -1)] || {};
+        var soldQty = safeNumber(soldItem.pieces || soldItem.quantity, 0);
+        var borrowedQty = Math.max(0, Math.min(soldQty, safeNumber(soldItem.borrowedQty, 0)));
+        var storeQty = Math.max(0, Math.min(soldQty - borrowedQty, safeNumber(soldItem.storeQty, soldQty - borrowedQty)));
+        if (!soldQty) soldQty = borrowedQty + storeQty;
+        if (!borrowedQty && soldItem.fullyBorrowed) borrowedQty = soldQty;
+        if (!storeQty && !borrowedQty) storeQty = soldQty;
+        var priorReturnedQty = Math.min(soldQty, safeNumber(priorReturnsByItem[String(safeNumber(item.originalIndex, -1))], 0));
+        var priorInventoryAllocated = soldQty > 0 ? Math.round(priorReturnedQty * borrowedQty / soldQty) : 0;
+        var cumulativeReturnedQty = Math.min(soldQty, priorReturnedQty + qty);
+        var cumulativeInventoryTarget = cumulativeReturnedQty >= soldQty ? borrowedQty : Math.round(cumulativeReturnedQty * borrowedQty / Math.max(1, soldQty));
+        var inventoryReturnQty = Math.max(0, Math.min(borrowedQty - priorInventoryAllocated, cumulativeInventoryTarget - priorInventoryAllocated));
+        var storeReturnQty = qty - inventoryReturnQty;
+        if (storeReturnQty > storeQty) { var excess = storeReturnQty - storeQty; storeReturnQty = storeQty; inventoryReturnQty = Math.min(borrowedQty - priorInventoryAllocated, inventoryReturnQty + excess); }
+        item.sourceStoreReturnedQty = storeReturnQty;
+        item.sourceInventoryReturnedQty = inventoryReturnQty;
+        var storeRecord = allStoreItems.find(function(si) { return si.id === item.id; });
+        var inventoryId = soldItem.inventorySourceId || (storeRecord && storeRecord.linkedInventoryId) || '';
+        if (!inventoryId && inventoryReturnQty > 0) {
+          var byName = allStockItems.find(function(si) { return String(si.name || '').toLowerCase() === String(item.name || '').toLowerCase(); });
+          inventoryId = byName ? byName.id : '';
+        }
+        if (storeReturnQty > 0) {
+          if (!storeRecord) throw new Error('Original Store item is missing for wholesale return: ' + item.name + '. No stock was restored.');
+          batch.update(doc(db, 'store_items', storeRecord.id), { unitQty: safeNumber(storeRecord.unitQty, 0) + storeReturnQty, updatedAt: serverTimestamp() });
+          movements.push({ itemId: storeRecord.id, itemName: storeRecord.name || item.name, movementType: 'return_restock_wholesale_store', change: { unit: storeReturnQty }, beforeUnit: safeNumber(storeRecord.unitQty, 0), afterUnit: safeNumber(storeRecord.unitQty, 0) + storeReturnQty, reference: 'Wholesale return ' + returnNumber + ' — Store source', performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff', sourceLocation: 'customer', destinationLocation: 'store' });
+        }
+        if (inventoryReturnQty > 0) {
+          var inventoryRecord = allStockItems.find(function(si) { return si.id === inventoryId; });
+          if (!inventoryRecord) throw new Error('Original Inventory source is missing for wholesale return: ' + item.name + '. No stock was restored.');
+          batch.update(doc(db, 'stock_items', inventoryRecord.id), { unitQty: safeNumber(inventoryRecord.unitQty, 0) + inventoryReturnQty, updatedAt: serverTimestamp() });
+          movements.push({ itemId: inventoryRecord.id, itemName: inventoryRecord.name || item.name, movementType: 'return_restock_wholesale_inventory', change: { unit: inventoryReturnQty }, beforeUnit: safeNumber(inventoryRecord.unitQty, 0), afterUnit: safeNumber(inventoryRecord.unitQty, 0) + inventoryReturnQty, reference: 'Wholesale return ' + returnNumber + ' — Inventory source', performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff', sourceLocation: 'customer', destinationLocation: 'inventory' });
+        }
+      }
       var exchangeItems = [];
       var totalRefundAmount = 0;
       var totalExchangeAmount = 0;
@@ -1095,6 +1207,7 @@
             sizeLabel: it.sizeLabel || '',
             quantity: it.quantity || it.pieces || 1,
             unitPrice: it.unitPrice || 0,
+            costSnapshot: it.costSnapshot || null,
             id: it.id || '',
             isNonInventory: it.isNonInventory || false
           };
@@ -1104,23 +1217,20 @@
 
       for (var i = 0; i < allItems.length; i++) {
         var item = allItems[i];
+        var originalSoldForCost = (currentSale.items || [])[safeNumber(item.originalIndex, -1)] || {};
+        item.costSnapshot = originalSoldForCost.costSnapshot || null;
+        if (item.condition === 'resellable' && item.costSnapshot && item.costSnapshot.itemType === 'pack_bundle') {
+          if (item.costSnapshot.valuationComplete && safeNumber(item.costSnapshot.costPerSaleUnit, 0) > 0) {
+            var returnedCost = safeNumber(item.costSnapshot.costPerSaleUnit, 0) * safeNumber(item.returnedQuantity, 0);
+            var costLocation = item.costSnapshot.sourceLocation === 'store' ? 'store' : 'inventory';
+            returnCostByLocation[costLocation] += returnedCost;
+          } else if (item.condition === 'resellable') returnCostValuationComplete = false;
+        }
         returnItems.push(item);
-        totalRefundAmount += item.refundAmount;
+        if (!currentSale.isCompanySale) totalRefundAmount += item.refundAmount;
 
         if (item.action === 'refund' || item.action === 'store_credit' || item.action === 'replace') {
-          if (item.id && !item.isNonInventory && item.condition === 'resellable') {
-            var stockItem = allStockItems.find(function(si) { return si.id === item.id; });
-            if (stockItem) {
-              var updateData = { updatedAt: serverTimestamp() }; var change = {}; var size = item.size || '1'; var qty = item.returnedQuantity;
-              if (size === '0.5' || size === '½') { updateData.halfQty = safeNumber(stockItem.halfQty, 0) + qty; change.half = +qty; }
-              else if (size === '0.25' || size === '¼') { updateData.quarterQty = safeNumber(stockItem.quarterQty, 0) + qty; change.quarter = +qty; }
-              else if (size === 'pack') { var dq = qty * (parseInt(stockItem.packSize) || 12); updateData.packQty = safeNumber(stockItem.packQty, 0) + qty; updateData.unitQty = safeNumber(stockItem.unitQty, 0) + dq; change.unit = +dq; }
-              else if (size === 'bundle') { var dq = qty * (parseInt(stockItem.bundleSize) || 50); updateData.bundleQty = safeNumber(stockItem.bundleQty, 0) + qty; updateData.unitQty = safeNumber(stockItem.unitQty, 0) + dq; change.unit = +dq; }
-              else { updateData.unitQty = safeNumber(stockItem.unitQty, 0) + qty; change.unit = +qty; }
-              batch.update(doc(db, 'stock_items', item.id), updateData);
-              movements.push({ itemId: item.id, itemName: item.name, movementType: 'return_restock', change: change, reference: 'Return ' + returnNumber + ' - Receipt ' + (currentSale.receiptNumber || ''), performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff', condition: item.condition });
-            }
-          }
+          restoreOriginalReturnedStock(item, 'return');
         }
 
         if (item.action === 'store_credit') { storeCreditAmount += item.refundAmount; }
@@ -1137,38 +1247,30 @@
             var exUpdate = { updatedAt: serverTimestamp() }; var exChange = {}; var exSize = item.exchangeItemSize || '1'; var exQty = item.exchangeItemQty || 1;
             var moveType = item.action === 'replace' ? 'return_replacement_issue' : 'exchange_sale';
             var moveRef = item.action === 'replace' ? 'Replacement ' : 'Exchange ';
-            if (exSize === 'pack') { var dq = exQty * (parseInt(exStockItem.packSize) || 12); exUpdate.packQty = safeNumber(exStockItem.packQty, 0) - exQty; exUpdate.unitQty = safeNumber(exStockItem.unitQty, 0) - dq; exChange.unit = -dq; }
+            if (exSize === 'pack') { var dq = exQty * (parseInt(exStockItem.packSize) || 12); if (exStockItem.itemType === 'pack_bundle' && safeNumber(exStockItem.packQty,0) < exQty) throw new Error('Insufficient complete packs for exchange/replacement of ' + item.exchangeItemName + '.'); exUpdate.packQty = safeNumber(exStockItem.packQty, 0) - exQty; exUpdate.unitQty = safeNumber(exStockItem.unitQty, 0) - dq; exChange.unit = -dq; exChange.pack = -exQty; exChange.looseUnit = 0; exChange.packEquivalent = -exQty; }
+            else if (exSize === 'bundle' && exStockItem.itemType === 'measured') { exUpdate.bundleQty = safeNumber(exStockItem.bundleQty, 0) - exQty; exChange.bundle = -exQty; }
+            else if (exSize === 'yard' && exStockItem.itemType === 'measured') { exUpdate.yardQty = safeNumber(exStockItem.yardQty, 0) - exQty; exChange.yard = -exQty; }
             else if (exSize === 'bundle') { var dq = exQty * (parseInt(exStockItem.bundleSize) || 50); exUpdate.bundleQty = safeNumber(exStockItem.bundleQty, 0) - exQty; exUpdate.unitQty = safeNumber(exStockItem.unitQty, 0) - dq; exChange.unit = -dq; }
             else if (exSize === '0.5' || exSize === '½') { exUpdate.halfQty = safeNumber(exStockItem.halfQty, 0) - exQty; exChange.half = -exQty; }
             else if (exSize === '0.25' || exSize === '¼') { exUpdate.quarterQty = safeNumber(exStockItem.quarterQty, 0) - exQty; exChange.quarter = -exQty; }
+            else if (exStockItem.itemType === 'pack_bundle') { var exPackSize = Math.max(1, parseInt(exStockItem.packSize,10) || 12); var exLooseBefore = Math.max(0, safeNumber(exStockItem.unitQty,0) - safeNumber(exStockItem.packQty,0) * exPackSize); var exPacksToOpen = Math.max(0, Math.ceil(Math.max(0, exQty - exLooseBefore) / exPackSize)); if (exPacksToOpen > safeNumber(exStockItem.packQty,0)) throw new Error('Insufficient loose units and complete packs for exchange/replacement of ' + item.exchangeItemName + '.'); exUpdate.packQty = safeNumber(exStockItem.packQty,0) - exPacksToOpen; exUpdate.looseUnitQty = exLooseBefore + exPacksToOpen * exPackSize - exQty; exUpdate.unitQty = safeNumber(exStockItem.unitQty,0) - exQty; exChange.unit = -exQty; exChange.packOpened = exPacksToOpen; exChange.pack = -exPacksToOpen; exChange.looseUnit = exPacksToOpen * exPackSize - exQty; }
             else { exUpdate.unitQty = safeNumber(exStockItem.unitQty, 0) - exQty; exChange.unit = -exQty; }
             batch.update(doc(db, 'stock_items', item.exchangeItemId), exUpdate);
             movements.push({ itemId: item.exchangeItemId, itemName: item.exchangeItemName, movementType: moveType, change: exChange, reference: moveRef + returnNumber + ' - Receipt ' + (currentSale.receiptNumber || ''), performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff' });
           }
-          if (item.action === 'exchange' && item.id && !item.isNonInventory && item.condition === 'resellable') {
-            var retStockItem = allStockItems.find(function(si) { return si.id === item.id; });
-            if (retStockItem) {
-              var retUpdate = { updatedAt: serverTimestamp() }; var retChange = {}; var retSize = item.size || '1'; var retQty = item.returnedQuantity;
-              if (retSize === '0.5' || retSize === '½') { retUpdate.halfQty = safeNumber(retStockItem.halfQty, 0) + retQty; retChange.half = +retQty; }
-              else if (retSize === '0.25' || retSize === '¼') { retUpdate.quarterQty = safeNumber(retStockItem.quarterQty, 0) + retQty; retChange.quarter = +retQty; }
-              else if (retSize === 'pack') { var dq = retQty * (parseInt(retStockItem.packSize) || 12); retUpdate.packQty = safeNumber(retStockItem.packQty, 0) + retQty; retUpdate.unitQty = safeNumber(retStockItem.unitQty, 0) + dq; retChange.unit = +dq; }
-              else if (retSize === 'bundle') { var dq = retQty * (parseInt(retStockItem.bundleSize) || 50); retUpdate.bundleQty = safeNumber(retStockItem.bundleQty, 0) + retQty; retUpdate.unitQty = safeNumber(retStockItem.unitQty, 0) + dq; retChange.unit = +dq; }
-              else { retUpdate.unitQty = safeNumber(retStockItem.unitQty, 0) + retQty; retChange.unit = +retQty; }
-              batch.update(doc(db, 'stock_items', item.id), retUpdate);
-              movements.push({ itemId: item.id, itemName: item.name, movementType: 'return_restock_exchange', change: retChange, reference: 'Return ' + returnNumber + ' (exchanged) - Receipt ' + (currentSale.receiptNumber || ''), performedBy: currentUser?.uid || 'unknown', performedByName: userData?.fullName || 'Staff', condition: item.condition });
-            }
-          }
+          if (item.action === 'exchange') restoreOriginalReturnedStock(item, 'exchange');
         }
       }
 
-      for (var k = 0; k < movements.length; k++) { var movRef = doc(collection(db, 'stock_movements')); batch.set(movRef, Object.assign({}, movements[k], { performedAt: serverTimestamp() })); }
+      for (var k = 0; k < movements.length; k++) { var movRef = doc(db, 'stock_movements', returnTransactionId + '_movement_' + String(k).padStart(3, '0')); var movementType = movements[k].movementType || ''; var isStockIssue = ['exchange_sale','return_replacement_issue'].indexOf(movementType) !== -1; var destination = movementType === 'return_restock_wholesale_store' ? 'store' : (movementType === 'return_restock_wholesale_inventory' ? 'inventory' : (isStockIssue ? 'customer' : 'inventory')); var source = isStockIssue ? 'inventory' : 'customer'; batch.set(movRef, Object.assign({}, linkAccountingMovement(movements[k], returnTransactionId, 'return', source, destination), { performedAt: serverTimestamp() })); }
 
-      var returnRef = doc(collection(db, 'returns'));
+      var returnRef = doc(db, 'returns', returnTransactionId);
       batch.set(returnRef, { 
+        transactionId: returnTransactionId, transactionType: 'return', originalTransactionId: currentSale.transactionId || currentSale.id || '',
         returnNumber: returnNumber, saleId: currentSale.id || '', saleReceiptNumber: currentSale.receiptNumber || '', 
         customerId: currentSale.customerId || '', customerName: currentSale.customerName || 'Walk-in', 
         customerPhone: currentSale.customerPhone || '', returnedItems: returnItems, totalRefund: totalRefundAmount, 
-        returnAction: needsExchange ? 'exchange' : (needsStoreCredit ? 'store_credit' : (needsReplacement ? 'replace' : 'refund')), 
+        returnAction: currentSale.isCompanySale ? 'company_use_return' : (needsExchange ? 'exchange' : (needsStoreCredit ? 'store_credit' : (needsReplacement ? 'replace' : 'refund'))), 
         exchangeItems: exchangeItems.length > 0 ? exchangeItems : null, exchangeTotal: totalExchangeAmount, 
         exchangeDifference: overallExchangeDiff, exchangePayment: exchangePaymentMethod, reason: reason, 
         processedBy: currentUser?.uid || 'unknown', processedByName: userData?.fullName || 'Staff', 
@@ -1176,16 +1278,23 @@
         saleSnapshot: saleSnapshot
       });
 
+      batch.set(doc(db, 'business_transactions', returnTransactionId), accountingTransactionDocument({
+        transactionId: returnTransactionId, transactionType: 'return', status: 'completed', sourcePage: 'returns.html', sourceCollection: 'returns', sourceDocumentId: returnRef.id,
+        reference: returnNumber, amount: totalRefundAmount, revenueAmount: -totalRefundAmount, items: returnItems.map(function(it){ return { itemId: it.id || '', itemName: it.name || '', quantity: safeNumber(it.returnedQuantity, 0), size: it.size || '1', action: it.action || '', condition: it.condition || '' }; }),
+        locations: isWholesaleReturn ? ['store','inventory'] : ['inventory'], paymentMethod: currentSale.paymentMethod || '', settlementType: currentSale.isCompanySale ? 'non_cash_return' : (needsStoreCredit ? 'store_credit' : (needsRefund ? 'refund' : 'non_cash_return')), costAmount: Math.round((returnCostByLocation.inventory + returnCostByLocation.store) * 100) / 100, costByLocation: returnCostByLocation, costValuationComplete: returnCostValuationComplete && (returnCostByLocation.inventory + returnCostByLocation.store) > 0, performedBy: currentUser?.uid || '', performedByName: userData?.fullName || 'Staff', originalTransactionId: currentSale.transactionId || currentSale.id || '',
+        note: currentSale.isCompanySale ? ('Company-use stock returned; no cash refund. ' + (reason || '')) : (reason || ''), serverTimestamp: serverTimestamp
+      }));
+
       var fullReturn = checkIfFullReturn(allItems);
       if (fullReturn) { 
-        batch.update(doc(db, 'sales', currentSale.id), { status: 'returned', returnedAt: serverTimestamp(), returnedBy: currentUser?.uid || 'unknown', returnedByName: userData?.fullName || 'Staff', totalRefund: totalRefundAmount, returnReason: reason }); 
+        batch.update(doc(db, isWholesaleReturn ? 'wholesale_sales' : 'sales', currentSale.id), { status: 'returned', returnedAt: serverTimestamp(), returnedBy: currentUser?.uid || 'unknown', returnedByName: userData?.fullName || 'Staff', totalRefund: totalRefundAmount, returnReason: reason }); 
         addDebugLog('Sale marked as FULLY returned', 'success');
       } else { 
-        batch.update(doc(db, 'sales', currentSale.id), { partiallyReturned: true, lastReturnAt: serverTimestamp(), lastReturnBy: currentUser?.uid || 'unknown' }); 
+        batch.update(doc(db, isWholesaleReturn ? 'wholesale_sales' : 'sales', currentSale.id), { partiallyReturned: true, lastReturnAt: serverTimestamp(), lastReturnBy: currentUser?.uid || 'unknown' }); 
         addDebugLog('Sale marked as PARTIALLY returned', 'info');
       }
 
-      if (currentSale.customerId && !currentSale.isCompanySale && needsRefund) { 
+      if (currentSale.customerId && !currentSale.isCompanySale && !isWholesaleReturn && needsRefund) { 
         batch.update(doc(db, 'customers', currentSale.customerId), { totalSpent: increment(-totalRefundAmount), purchaseCount: increment(-1) }); 
       }
       
@@ -2010,7 +2119,52 @@
   // ============================================
   // SIDEBAR
   // ============================================
-  function buildSidebar() {
+  function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
     var nav = safeGetEl('sidebarNav'); if (!nav) return;
     var dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
     nav.innerHTML = '<div class="nav-section"><div class="nav-section-title">NAVIGATION</div>' +
@@ -2027,6 +2181,17 @@
       '<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>';
     var logoutBtn = safeGetEl('logoutBtn'); if (logoutBtn) { logoutBtn.addEventListener('click', async function() { try { await logAudit('logout', 'User logged out'); } catch(e) {} await signOut(auth); window.location.href = 'auth.html'; }); }
   }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'returns.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
 
   // ============================================
   // INIT
@@ -2066,5 +2231,6 @@
 
   window.addEventListener('beforeunload', function() { saveReturnHistory(); cleanup(); });
 </script>
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

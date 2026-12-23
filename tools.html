@@ -145,6 +145,7 @@
       .form-row { grid-template-columns: 1fr; }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -213,14 +214,36 @@
 
 <script>
   // Initialize Firebase
-  const firebaseConfig = {
-    apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-    authDomain: "fashion-46e5d.firebaseapp.com",
-    projectId: "fashion-46e5d",
-    storageBucket: "fashion-46e5d.firebasestorage.app",
-    messagingSenderId: "408062284317",
-    appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-  };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
   firebase.initializeApp(firebaseConfig);
   const auth = firebase.auth();
@@ -267,7 +290,52 @@
 
   function isAdmin() { return userData && (userData.role === 'admin' || userData.role === 'super_admin'); }
 
-  function buildSidebar() {
+  function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
     var nav = document.getElementById('sidebarNav'); if (!nav) return;
     var dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
     var navHTML = '<div class="nav-section"><div class="nav-section-title">MAIN</div>' +
@@ -302,6 +370,17 @@
     nav.innerHTML = navHTML;
     document.getElementById('logoutBtn').addEventListener('click', function() { auth.signOut(); window.location.href = 'auth.html'; });
   }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'tools.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
 
   function showPinModal(title, action, onSuccess) {
     showModal(title, '<p style="text-align:center;margin-bottom:20px;">Enter your 4-digit PIN to ' + action + '</p>' +
@@ -569,5 +648,6 @@
 
   window.addEventListener('beforeunload', cleanup);
 </script>
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

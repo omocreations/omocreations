@@ -617,6 +617,7 @@
       .quick-actions { grid-template-columns: repeat(2, 1fr); } 
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -833,7 +834,36 @@
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, doc, getDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-  const firebaseConfig = { apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI", authDomain: "fashion-46e5d.firebaseapp.com", projectId: "fashion-46e5d", storageBucket: "fashion-46e5d.firebasestorage.app", messagingSenderId: "408062284317", appId: "1:408062284317:web:eb905bce68926c10a0ecf4" };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
   const app = initializeApp(firebaseConfig); 
   const auth = getAuth(app); 
   const db = getFirestore(app);
@@ -1090,6 +1120,26 @@
     showToast('Alerts refreshed', 'success'); 
   };
 
+
+  function renderLightTestingControl() {
+    if (!userData || !['admin', 'super_admin'].includes(userData.role)) return;
+    const old = document.getElementById('omo-admin-light-test-control');
+    if (old) old.remove();
+    const button = document.createElement('button');
+    button.id = 'omo-admin-light-test-control';
+    button.type = 'button';
+    button.textContent = OMO_USE_LIGHT_TESTING ? 'Exit Test Mode' : 'Live Test';
+    button.setAttribute('aria-label', OMO_USE_LIGHT_TESTING ? 'Exit Light Testing Mode' : 'Open Light Testing Mode');
+    button.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:99998;background:#C6A15B;color:#17212B;border:1px solid #A98542;border-radius:12px;padding:12px 18px;font:700 13px/1.2 Arial,sans-serif;letter-spacing:.2px;box-shadow:0 5px 18px rgba(23,33,43,.22);cursor:pointer;transition:transform .18s ease,box-shadow .18s ease';
+    button.addEventListener('mouseenter', () => { button.style.transform = 'translateY(-2px)'; button.style.boxShadow = '0 8px 22px rgba(23,33,43,.28)'; });
+    button.addEventListener('mouseleave', () => { button.style.transform = ''; button.style.boxShadow = '0 5px 18px rgba(23,33,43,.22)'; });
+    button.addEventListener('click', () => {
+      try { localStorage.setItem('omo_environment', OMO_USE_LIGHT_TESTING ? 'production' : 'light-test'); } catch (_) {}
+      location.reload();
+    });
+    document.body.appendChild(button);
+  }
+
   onAuthStateChanged(auth, async (u) => { 
     if (!u) { 
       window.location.href = 'auth.html'; 
@@ -1102,7 +1152,8 @@
       window.location.href = 'auth.html'; 
       return; 
     }
-    userData = snap.data(); 
+    userData = snap.data();
+      renderLightTestingControl(); 
     document.getElementById('userName').textContent = userData.fullName?.split(' ')[0] || 'Admin'; 
     document.getElementById('userRole').textContent = userData.role === 'super_admin' ? 'Super Admin' : 'Admin'; 
     document.getElementById('userAvatar').textContent = (userData.fullName||'A').charAt(0); 
@@ -1119,5 +1170,7 @@
   
   window.addEventListener('beforeunload', cleanup);
 </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>
