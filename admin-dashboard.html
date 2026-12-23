@@ -309,6 +309,7 @@
       .quick-actions { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -409,6 +410,31 @@
       <div id="alertsContainer"><div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Checking alerts...</p></div></div>
     </div>
 
+    <!-- Live Activity Monitoring -->
+    <section class="panel" id="liveMonitoringPanel" style="border:1px solid #d9e2ec;background:linear-gradient(135deg,#ffffff 0%,#f7fafc 100%);">
+      <div class="panel-header" style="align-items:center;gap:12px;flex-wrap:wrap;">
+        <h3 style="display:flex;align-items:center;gap:10px;"><i class="fas fa-satellite-dish" style="color:#b58a3a;"></i> Live Activity Monitoring</h3>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span id="liveMonitorStatus" style="display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:30px;background:#eef2f6;color:#526171;font-size:.78rem;font-weight:700;"><span style="width:8px;height:8px;border-radius:50%;background:#94a3b8;"></span> INACTIVE</span>
+          <button class="btn btn-primary btn-sm" id="liveMonitorToggle" type="button" style="background:#b58a3a;border-color:#a47a2f;color:#17212b;">Activate Monitoring</button>
+        </div>
+      </div>
+      <p style="margin:0 0 14px;color:#64748b;font-size:.85rem;line-height:1.5;">Read-only observation of stock changes, sales, returns, purchases, approvals, Store transfers and Tools & Machines transactions. Stock and movement events are correlated where the records provide matching quantity fields. Monitoring runs while this Admin Dashboard remains open.</p>
+      <div class="stats-grid-2" style="margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));">
+        <div class="stat-card" style="min-height:90px;"><div class="stat-header"><span>Observed stock changes</span><div class="stat-icon"><i class="fas fa-boxes"></i></div></div><div class="stat-value" id="monitorChangeCount">0</div><div class="stat-change">On-hand quantity changes</div></div>
+        <div class="stat-card" style="min-height:90px;"><div class="stat-header"><span>Opening balance edits</span><div class="stat-icon"><i class="fas fa-scale-balanced"></i></div></div><div class="stat-value" id="monitorBaselineCount">0</div><div class="stat-change">Tracked separately from stock movement</div></div>
+        <div class="stat-card" style="min-height:90px;"><div class="stat-header"><span>Transactions observed</span><div class="stat-icon"><i class="fas fa-receipt"></i></div></div><div class="stat-value" id="monitorTransactionCount">0</div><div class="stat-change">Sales, returns, purchases, approvals & tools</div></div>
+        <div class="stat-card" style="min-height:90px;"><div class="stat-header"><span>Potential issues</span><div class="stat-icon"><i class="fas fa-triangle-exclamation"></i></div></div><div class="stat-value" id="monitorIssueCount">0</div><div class="stat-change">Requires administrator review</div></div>
+      </div>
+      <div id="liveMonitorMessage" style="padding:12px;border-radius:10px;background:#f1f5f9;color:#64748b;font-size:.82rem;margin-bottom:12px;">Monitoring is inactive. Activate it to begin observing live stock activity.</div>
+      <div class="table-wrapper">
+        <table class="data-table">
+          <thead><tr><th>Time</th><th>Activity</th><th>Details</th><th>Status</th></tr></thead>
+          <tbody id="liveMonitorFeed"><tr><td colspan="4"><div class="empty-state"><i class="fas fa-satellite-dish"></i><p>No monitoring activity yet</p></div></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- Recent Activity -->
     <div class="panel">
       <div class="panel-header"><h3><i class="fas fa-history"></i> Recent Activity</h3><button class="btn btn-outline btn-sm" onclick="navigateTo('audit.html')">View Full Log</button></div>
@@ -428,9 +454,38 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, addDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, collection, query, where, orderBy, limit, onSnapshot, getDocs, addDoc, updateDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-  const firebaseConfig = { apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI", authDomain: "fashion-46e5d.firebaseapp.com", projectId: "fashion-46e5d", storageBucket: "fashion-46e5d.firebasestorage.app", messagingSenderId: "408062284317", appId: "1:408062284317:web:eb905bce68926c10a0ecf4" };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
   const app = initializeApp(firebaseConfig); const auth = getAuth(app); const db = getFirestore(app);
 
   let currentUser = null, userData = null, unsubscribes = [];
@@ -457,6 +512,26 @@
 
   function isAdmin() { return userData && (userData.role === 'admin' || userData.role === 'super_admin'); }
 
+  function renderLightTestingControl() {
+    if (!userData || !['admin', 'super_admin'].includes(userData.role)) return;
+    const old = document.getElementById('omo-admin-light-test-control');
+    if (old) old.remove();
+    const button = document.createElement('button');
+    button.id = 'omo-admin-light-test-control';
+    button.type = 'button';
+    button.textContent = OMO_USE_LIGHT_TESTING ? 'Exit Test Mode' : 'Live Test';
+    button.setAttribute('aria-label', OMO_USE_LIGHT_TESTING ? 'Exit Light Testing Mode' : 'Open Light Testing Mode');
+    button.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:99998;background:#C6A15B;color:#17212B;border:1px solid #A98542;border-radius:12px;padding:12px 18px;font:700 13px/1.2 Arial,sans-serif;letter-spacing:.2px;box-shadow:0 5px 18px rgba(23,33,43,.22);cursor:pointer;transition:transform .18s ease,box-shadow .18s ease';
+    button.addEventListener('mouseenter', () => { button.style.transform = 'translateY(-2px)'; button.style.boxShadow = '0 8px 22px rgba(23,33,43,.28)'; });
+    button.addEventListener('mouseleave', () => { button.style.transform = ''; button.style.boxShadow = '0 5px 18px rgba(23,33,43,.22)'; });
+    button.addEventListener('click', () => {
+      try { localStorage.setItem('omo_environment', OMO_USE_LIGHT_TESTING ? 'production' : 'light-test'); } catch (_) {}
+      location.reload();
+    });
+    document.body.appendChild(button);
+  }
+
+
   function buildSidebar() {
     const nav = document.getElementById('sidebarNav'); if (!nav) return;
     nav.innerHTML = `
@@ -468,6 +543,7 @@
       <div class="nav-section"><div class="nav-section-title">MANAGEMENT</div>
         <button class="nav-item" onclick="navigateTo('staff-management.html')"><i class="fas fa-users-cog"></i><span>Staff</span><span class="nav-badge" id="navStaffBadge">0</span></button>
         <button class="nav-item" onclick="navigateTo('finance.html')"><i class="fas fa-chart-line"></i><span>Finance</span></button>
+        <button class="nav-item" onclick="navigateTo('accounting.html')"><i class="fas fa-receipt"></i><span>Accounting Ledger</span></button>
         <button class="nav-item" onclick="navigateTo('audit.html')"><i class="fas fa-history"></i><span>Audit</span></button>
       </div>
       <div class="nav-section"><div class="nav-section-title">OPERATIONS</div>
@@ -504,6 +580,481 @@
     document.getElementById('netProfit').textContent = formatCurrency(totalRevenue - totalExpenses);
   }
 
+  // Live Activity Monitoring (Stage 3.1 — transaction/stock correlation)
+  const monitorConfigRef = doc(db, 'system_settings', 'liveActivityMonitoring');
+  let monitorEnabled = false;
+  let monitorUnsubs = [];
+  let monitorChangeCount = 0;
+  let monitorBaselineCount = 0;
+  let monitorIssueCount = 0;
+  let monitorTransactionCount = 0;
+  let monitorTransactionBaselines = new Map();
+  let monitorFeed = [];
+  let monitorPendingStock = new Map();
+  let monitorPendingMovement = new Map();
+  let monitorRecentMovement = new Map();
+  let monitorSeenMovementIds = new Set();
+  let monitorStockBaseline = new Map();
+  let monitorStoreBaseline = new Map();
+  let monitorStockInitialSnapshotReady = false;
+  let monitorStoreInitialSnapshotReady = false;
+  let monitorMovementBaselineReady = false;
+  let monitorSettingsUnsub = null;
+  const MONITOR_MATCH_WINDOW_MS = 20000;
+
+  function monitorEscape(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]); });
+  }
+  function monitorTime(value) {
+    if (!value) return new Date().toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const d = value.toDate ? value.toDate() : new Date(value);
+    return isNaN(d.getTime()) ? 'Time unavailable' : d.toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  }
+  function monitorAddFeed(activity, details, status, isIssue) {
+    monitorFeed.unshift({ time: new Date(), activity: activity, details: details, status: status, issue: !!isIssue });
+    monitorFeed = monitorFeed.slice(0, 40);
+    if (isIssue) monitorIssueCount++;
+    renderMonitorFeed();
+  }
+  function renderMonitorFeed() {
+    const body = document.getElementById('liveMonitorFeed');
+    const changes = document.getElementById('monitorChangeCount');
+    const baselines = document.getElementById('monitorBaselineCount');
+    const issues = document.getElementById('monitorIssueCount');
+    const transactions = document.getElementById('monitorTransactionCount');
+    if (changes) changes.textContent = monitorChangeCount.toLocaleString();
+    if (baselines) baselines.textContent = monitorBaselineCount.toLocaleString();
+    if (issues) issues.textContent = monitorIssueCount.toLocaleString();
+    if (transactions) transactions.textContent = monitorTransactionCount.toLocaleString();
+    if (!body) return;
+    if (!monitorFeed.length) {
+      body.innerHTML = '<tr><td colspan="4"><div class="empty-state"><i class="fas fa-satellite-dish"></i><p>No monitoring activity yet</p></div></td></tr>';
+      return;
+    }
+    body.innerHTML = monitorFeed.map(function(row) {
+      const color = row.issue ? '#b42318' : (row.status === 'Verified' ? '#067647' : '#475467');
+      const bg = row.issue ? '#fef3f2' : (row.status === 'Verified' ? '#ecfdf3' : '#f2f4f7');
+      return '<tr><td>' + monitorEscape(monitorTime(row.time)) + '</td><td>' + monitorEscape(row.activity) + '</td><td style="max-width:420px;white-space:normal;">' + monitorEscape(row.details) + '</td><td><span style="display:inline-block;padding:5px 8px;border-radius:20px;background:' + bg + ';color:' + color + ';font-size:.72rem;font-weight:700;">' + monitorEscape(row.status) + '</span></td></tr>';
+    }).join('');
+  }
+  function monitorSetStatus(enabled, message) {
+    const pill = document.getElementById('liveMonitorStatus');
+    const button = document.getElementById('liveMonitorToggle');
+    const info = document.getElementById('liveMonitorMessage');
+    if (pill) {
+      pill.style.background = enabled ? '#ecfdf3' : '#eef2f6';
+      pill.style.color = enabled ? '#067647' : '#526171';
+      pill.innerHTML = '<span style="width:8px;height:8px;border-radius:50%;background:' + (enabled ? '#12b76a' : '#94a3b8') + ';' + (enabled ? 'box-shadow:0 0 0 4px rgba(18,183,106,.12);' : '') + '"></span>' + (enabled ? ' MONITORING ACTIVE' : ' INACTIVE');
+    }
+    if (button) button.textContent = enabled ? 'Deactivate Monitoring' : 'Activate Monitoring';
+    if (info) {
+      info.style.background = enabled ? '#ecfdf3' : '#f1f5f9';
+      info.style.color = enabled ? '#067647' : '#64748b';
+      info.textContent = message || (enabled ? 'Monitoring is active on this dashboard. Keep this page open to continue live observation.' : 'Monitoring is inactive. Activate it to begin observing live stock activity.');
+    }
+  }
+  function monitorClearTimers(map) {
+    map.forEach(function(entry) { if (entry && entry.timer) clearTimeout(entry.timer); });
+    map.clear();
+  }
+  function monitorStopListeners() {
+    monitorUnsubs.forEach(function(unsub) { try { unsub(); } catch (_) {} });
+    monitorUnsubs = [];
+    monitorClearTimers(monitorPendingStock);
+    monitorClearTimers(monitorPendingMovement);
+    monitorStockBaseline.clear();
+    monitorStoreBaseline.clear();
+    monitorRecentMovement.clear();
+    monitorSeenMovementIds.clear();
+    monitorTransactionBaselines.clear();
+    monitorStockInitialSnapshotReady = false;
+    monitorStoreInitialSnapshotReady = false;
+    monitorMovementBaselineReady = false;
+  }
+  function monitorQuantitySnapshot(data, isStore) {
+    const fields = isStore
+      ? ['unitQty','yardQty','bundleQty']
+      : ['unitQty','halfQty','quarterQty','packQty','bundleQty','yardQty','initialUnit','initialHalf','initialQuarter','initialPack','initialBundle','initialYard'];
+    const result = {};
+    fields.forEach(function(field) { result[field] = Number(data[field] || 0); });
+    return result;
+  }
+  function monitorQuantityDiff(before, after) {
+    const diff = {};
+    Object.keys(after).forEach(function(key) {
+      const delta = Number(after[key] || 0) - Number((before && before[key]) || 0);
+      if (Math.abs(delta) > 0.000001) diff[key] = delta;
+    });
+    return diff;
+  }
+  function monitorDiffText(diff) {
+    const labels = {unitQty:'Unit',halfQty:'Half',quarterQty:'Quarter',packQty:'Pack',bundleQty:'Bundle',yardQty:'Yard',initialUnit:'Opening Unit',initialHalf:'Opening Half',initialQuarter:'Opening Quarter',initialPack:'Opening Pack',initialBundle:'Opening Bundle',initialYard:'Opening Yard'};
+    return Object.keys(diff).map(function(k) { return (labels[k] || k) + ' ' + (diff[k] > 0 ? '+' : '') + diff[k]; }).join(', ');
+  }
+  function monitorIsOpeningBalanceChange(diff) {
+    // Initial creation/correction can update both the frozen opening fields
+    // and the live on-hand fields in the same Firestore snapshot. Treat the
+    // event as an opening-balance operation if either dimension changed;
+    // monitorCompareStockToMovement still compares only the live quantity
+    // fields against movement.change and deliberately ignores initial* fields.
+    const keys = Object.keys(diff || {});
+    return keys.some(function(key) { return key.indexOf('initial') === 0; });
+  }
+  function monitorMovementFieldForStockField(field) {
+    // Opening balances are a separate ledger dimension. Their deltas must never
+    // be compared with on-hand movement.change quantities.
+    if (field.indexOf('initial') === 0) return null;
+    const map = { unitQty:'unit', halfQty:'half', quarterQty:'quarter', packQty:'pack', bundleQty:'bundle', yardQty:'yard' };
+    return map[field] || null;
+  }
+  function monitorMovementCompatibleWithStock(pending, movement) {
+    const type = String(movement && movement.movementType || '').toLowerCase();
+    const openingTypes = ['initial', 'initial_correction'];
+    if (pending && pending.isOpeningBalance) return openingTypes.indexOf(type) !== -1;
+    return openingTypes.indexOf(type) === -1;
+  }
+  function monitorExpectedDeltaByPool(pending) {
+    const fieldMap = {
+      unitQty:['unit','initialUnit'], halfQty:['half','initialHalf'], quarterQty:['quarter','initialQuarter'],
+      packQty:['pack','initialPack'], bundleQty:['bundle','initialBundle'], yardQty:['yard','initialYard']
+    };
+    const expected = {};
+    Object.keys(fieldMap).forEach(function(stockField) {
+      const pair = fieldMap[stockField];
+      const liveChanged = Object.prototype.hasOwnProperty.call(pending.diff, stockField);
+      const openingField = pair[1];
+      const openingChanged = Object.prototype.hasOwnProperty.call(pending.diff, openingField);
+      if (liveChanged) expected[pair[0]] = Number(pending.diff[stockField] || 0);
+      else if (pending.isOpeningBalance && openingChanged) expected[pair[0]] = Number(pending.diff[openingField] || 0);
+    });
+    return expected;
+  }
+  function monitorCompareStockToMovement(pending, movements) {
+    const expected = monitorExpectedDeltaByPool(pending);
+    const recorded = {};
+    (Array.isArray(movements) ? movements : [movements]).forEach(function(movement) {
+      const change = movement && movement.change || {};
+      Object.keys(change).forEach(function(field) {
+        recorded[field] = Number(recorded[field] || 0) + Number(change[field] || 0);
+      });
+    });
+    const mismatches = [];
+    let compared = 0;
+    Object.keys(expected).forEach(function(field) {
+      compared++;
+      const observed = Number(expected[field] || 0);
+      const ledger = Number(recorded[field] || 0);
+      if (Math.abs(observed - ledger) > 0.0001) mismatches.push(field + ': observed ' + observed + ', ledger recorded ' + ledger);
+    });
+    return { compared: compared, mismatches: mismatches };
+  }
+  function monitorMovementHasRelevantDelta(movement) {
+    const change = movement && movement.change || {};
+    return Object.keys(change).some(function(key) {
+      return ['unit','half','quarter','pack','bundle','yard'].indexOf(key) !== -1 && Math.abs(Number(change[key] || 0)) > 0.000001;
+    });
+  }
+  function monitorMatchStockAndMovement(pending, movements) {
+    const list = Array.isArray(movements) ? movements : [movements];
+    if (!list.length || !list.every(function(m) { return monitorMovementCompatibleWithStock(pending, m); })) return false;
+    if (pending.timer) clearTimeout(pending.timer);
+    list.forEach(function(movement) {
+      const movementKey = movement.id || (movement.itemId + ':' + movement.movementType);
+      const pendingMovement = monitorPendingMovement.get(movementKey);
+      if (pendingMovement && pendingMovement.timer) clearTimeout(pendingMovement.timer);
+      monitorPendingMovement.delete(movementKey);
+    });
+    const itemKey = list[0].itemId || list[0].storeItemId || '';
+    const queue = monitorRecentMovement.get(itemKey) || [];
+    const usedIds = new Set(list.map(function(m) { return m.id; }));
+    monitorRecentMovement.set(itemKey, queue.filter(function(m) { return !usedIds.has(m.id); }));
+    const comparison = monitorCompareStockToMovement(pending, list);
+    const label = pending.isOpeningBalance ? 'Opening balance adjusted' : (pending.collectionName === 'store_items' ? 'Store stock changed' : 'Inventory stock changed');
+    const movementNames = Array.from(new Set(list.map(function(m) { return m.movementType || 'movement'; }))).join(' + ');
+    if (comparison.mismatches.length) {
+      monitorAddFeed('Expected vs actual mismatch', (list[0].itemName || pending.itemName) + ' — ' + comparison.mismatches.join('; '), 'Review', true);
+    } else if (comparison.compared) {
+      monitorAddFeed(label, (list[0].itemName || pending.itemName) + ' — ' + pending.deltaText + '. Matched ' + movementNames + ' ledger movement(s).', 'Verified', false);
+    } else {
+      monitorAddFeed(label, (list[0].itemName || pending.itemName) + ' — ' + pending.deltaText + '. Matched related opening-balance ledger movement(s).', 'Recorded', false);
+    }
+    return true;
+  }
+  function monitorTryMatchPendingStock(itemId) {
+    const queue = monitorRecentMovement.get(itemId) || [];
+    if (!queue.length) return false;
+    const keys = ['stock_items:' + itemId, 'store_items:' + itemId];
+    for (const key of keys) {
+      const pending = monitorPendingStock.get(key);
+      if (!pending) continue;
+      const compatible = queue.filter(function(m) { return monitorMovementCompatibleWithStock(pending, m); });
+      if (!compatible.length) continue;
+      // Prefer an exact operation-id match. If Firestore coalesced multiple
+      // stock snapshots, fall back to the complete compatible movement group.
+      const exact = pending.operationId ? compatible.filter(function(m) { return m.operationId === pending.operationId; }) : [];
+      const candidates = exact.length ? exact : compatible;
+      const comparison = monitorCompareStockToMovement(pending, candidates);
+      if (comparison.compared && !comparison.mismatches.length) {
+        monitorPendingStock.delete(key);
+        monitorMatchStockAndMovement(pending, candidates);
+        return true;
+      }
+      if (exact.length && compatible.length > exact.length) {
+        const aggregateComparison = monitorCompareStockToMovement(pending, compatible);
+        if (aggregateComparison.compared && !aggregateComparison.mismatches.length) {
+          monitorPendingStock.delete(key);
+          monitorMatchStockAndMovement(pending, compatible);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  function monitorHandleStockChange(collectionName, id, data, diff) {
+    const itemName = data.name || data.itemName || id;
+    const key = collectionName + ':' + id;
+    const isOpeningBalance = collectionName === 'stock_items' && monitorIsOpeningBalanceChange(diff);
+    const deltaText = monitorDiffText(diff);
+    if (isOpeningBalance) monitorBaselineCount++; else monitorChangeCount++;
+    const pending = { itemId:id, itemName:itemName, collectionName:collectionName, deltaText:deltaText, diff:diff, isOpeningBalance:isOpeningBalance, operationId:data.lastInventoryOperationId || null, timer:null };
+    const recent = monitorRecentMovement.get(id) || [];
+    const fresh = recent.filter(function(m) { return Date.now() - m._observedAt < MONITOR_MATCH_WINDOW_MS; });
+    if (fresh.length) monitorRecentMovement.set(id, fresh);
+    const existing = monitorPendingStock.get(key);
+    if (existing) {
+      if (existing.timer) clearTimeout(existing.timer);
+      Object.keys(diff).forEach(function(field) { existing.diff[field] = Number(existing.diff[field] || 0) + Number(diff[field] || 0); });
+      existing.deltaText = monitorDiffText(existing.diff);
+      existing.isOpeningBalance = monitorIsOpeningBalanceChange(existing.diff);
+      pending.diff = existing.diff;
+      pending.deltaText = existing.deltaText;
+      pending.isOpeningBalance = existing.isOpeningBalance;
+    }
+    pending.timer = setTimeout(function() {
+      const active = monitorPendingStock.get(key);
+      if (!active || active !== pending) return;
+      monitorPendingStock.delete(key);
+      monitorAddFeed('Unmatched stock change', itemName + ' (' + collectionName + ') changed by ' + pending.deltaText + ' but no matching movement record arrived within ' + (MONITOR_MATCH_WINDOW_MS / 1000) + ' seconds.', 'Review', true);
+    }, MONITOR_MATCH_WINDOW_MS);
+    monitorPendingStock.set(key, pending);
+    monitorTryMatchPendingStock(id);
+  }
+  function monitorValidateMovement(movement) {
+    const change = movement.change || {};
+    const checks = [
+      ['unit','beforeUnit','afterUnit'], ['half','beforeHalf','afterHalf'], ['quarter','beforeQuarter','afterQuarter'],
+      ['yard','beforeYard','afterYard'], ['bundle','beforeBundle','afterBundle']
+    ];
+    const problems = [];
+    checks.forEach(function(parts) {
+      const key = parts[0], beforeKey = parts[1], afterKey = parts[2];
+      if (movement[beforeKey] === undefined || movement[afterKey] === undefined || change[key] === undefined) return;
+      const expected = Number(movement[beforeKey] || 0) + Number(change[key] || 0);
+      const actual = Number(movement[afterKey] || 0);
+      if (Math.abs(expected - actual) > 0.0001) problems.push(key + ': expected ' + expected + ', recorded ' + actual);
+    });
+    return problems;
+  }
+  function monitorObserveStockCollection(collectionRef, collectionName, baselineMap, isStore) {
+    let initialSnapshotReady = false;
+    const unsub = onSnapshot(collectionRef, function(snap) {
+      snap.docChanges().forEach(function(change) {
+        const id = change.doc.id;
+        const data = change.doc.data();
+        const next = monitorQuantitySnapshot(data, isStore);
+        if (!initialSnapshotReady) {
+          baselineMap.set(id, next);
+          return;
+        }
+        if (change.type === 'removed') { baselineMap.delete(id); return; }
+        const previous = baselineMap.get(id) || {};
+        const diff = monitorQuantityDiff(previous, next);
+        baselineMap.set(id, next);
+        if (Object.keys(diff).length) monitorHandleStockChange(collectionName, id, data, diff);
+      });
+      if (!initialSnapshotReady) {
+        initialSnapshotReady = true;
+        if (isStore) monitorStoreInitialSnapshotReady = true; else monitorStockInitialSnapshotReady = true;
+        monitorAddFeed(isStore ? 'Store baseline loaded' : 'Inventory baseline loaded', snap.size + ' current stock records indexed. New changes and newly created items will be evaluated.', 'Ready', false);
+      }
+    }, function(error) {
+      monitorAddFeed((isStore ? 'Store' : 'Inventory') + ' listener error', error.message || 'Unable to observe stock records.', 'Review', true);
+    });
+    monitorUnsubs.push(unsub);
+  }
+  function monitorTransactionSummary(collectionName, data, changeType, previous) {
+    const money = function(value) { return '₦' + Number(value || 0).toLocaleString('en-NG'); };
+    const name = data.customerName || data.supplier || data.itemName || data.name || 'Record';
+    if (collectionName === 'sales' || collectionName === 'wholesale_sales') {
+      const kind = collectionName === 'wholesale_sales' ? 'Wholesale sale' : 'Retail sale';
+      const receipt = data.receiptNumber || data.invoiceNumber || 'receipt not supplied';
+      const amount = data.totalAmount !== undefined ? data.totalAmount : (data.total !== undefined ? data.total : data.amount);
+      const itemCount = Array.isArray(data.items) ? data.items.length : 0;
+      return { title: kind + ' recorded', details: receipt + ' · ' + name + ' · ' + money(amount) + (itemCount ? ' · ' + itemCount + ' line item(s)' : ''), status: 'Recorded' };
+    }
+    if (collectionName === 'returns') {
+      return { title: 'Return / exchange recorded', details: (data.returnNumber || 'Return record') + ' · ' + name + ' · ' + money(data.totalRefund) + ' refund · Action: ' + (data.returnAction || 'not specified'), status: 'Recorded' };
+    }
+    if (collectionName === 'store_purchases') {
+      return { title: 'Store purchase recorded', details: (data.supplier || 'Supplier not supplied') + ' · ' + money(data.totalCost) + ' · ' + (Array.isArray(data.items) ? data.items.length : 0) + ' item line(s)', status: 'Recorded' };
+    }
+    if (collectionName === 'incoming_inventory' || collectionName === 'store_to_inventory_requests') {
+      const oldStatus = previous && previous.status || 'new';
+      const newStatus = data.status || 'unknown';
+      const itemName = data.storeItemName || data.targetInventoryName || data.itemName || 'Stock transfer';
+      const qty = data.inventoryItemType === 'measured' && data.allocation ? ('Yard ' + Number(data.allocation.yard || 0) + ' · Bundle ' + Number(data.allocation.bundle || 0)) : (Number(data.totalPieces || data.totalUnits || 0) + ' units');
+      return { title: 'Store transfer ' + (changeType === 'added' ? 'requested' : 'status changed'), details: itemName + ' · ' + qty + ' · ' + oldStatus + ' → ' + newStatus, status: 'Recorded' };
+    }
+    if (collectionName === 'purchase_requests') {
+      const oldStatus = previous && previous.status || 'new';
+      const newStatus = data.status || 'unknown';
+      return { title: 'Purchase request ' + (changeType === 'added' ? 'created' : 'updated'), details: (data.requestedByName || data.supplier || 'Staff request') + ' · ' + oldStatus + ' → ' + newStatus + ' · ' + (Array.isArray(data.items) ? data.items.length : 0) + ' item line(s)', status: 'Recorded' };
+    }
+    if (collectionName === 'tools_machines') {
+      const oldStatus = previous && previous.status || 'new';
+      const newStatus = data.status || 'available';
+      if (newStatus === 'sold' && oldStatus !== 'sold') return { title: 'Tool / machine sold', details: (data.name || 'Asset') + ' · ' + money(data.soldPrice || data.sellPrice || data.price) + ' · ' + (data.receiptNumber || 'receipt not supplied'), status: 'Recorded' };
+      if (changeType === 'added') return { title: 'Tool / machine registered', details: (data.name || 'Asset') + ' · ' + newStatus + ' · Cost ' + money(data.price), status: 'Recorded' };
+    }
+    return null;
+  }
+  function monitorObserveTransactionCollection(collectionName) {
+    const state = new Map();
+    const unsub = onSnapshot(collection(db, collectionName), function(snap) {
+      const changes = snap.docChanges();
+      if (!monitorTransactionBaselines.has(collectionName)) {
+        snap.docs.forEach(function(d) { state.set(d.id, d.data()); });
+        monitorTransactionBaselines.set(collectionName, true);
+        monitorAddFeed('Transaction baseline loaded', collectionName.replace(/_/g, ' ') + ': ' + snap.size + ' existing records indexed. Only new records and relevant status changes will be reported.', 'Ready', false);
+        return;
+      }
+      changes.forEach(function(change) {
+        if (change.type === 'removed') { state.delete(change.doc.id); return; }
+        const data = change.doc.data();
+        const previous = state.get(change.doc.id) || null;
+        state.set(change.doc.id, data);
+        if (change.type === 'added' && previous) return;
+        const summary = monitorTransactionSummary(collectionName, data, change.type, previous);
+        if (!summary) return;
+        // For request updates, ignore edits that do not change workflow status.
+        if (['purchase_requests','incoming_inventory','store_to_inventory_requests'].indexOf(collectionName) !== -1 && change.type === 'modified' && previous && previous.status === data.status) return;
+        // For tools/machines, only report a sale transition or a newly registered asset.
+        if (collectionName === 'tools_machines' && change.type === 'modified' && (!previous || previous.status === data.status || data.status !== 'sold')) return;
+        monitorTransactionCount++;
+        monitorAddFeed(summary.title, summary.details, summary.status, false);
+      });
+    }, function(error) {
+      monitorAddFeed(collectionName.replace(/_/g, ' ') + ' listener error', error.message || 'Unable to observe transaction records.', 'Review', true);
+    });
+    monitorUnsubs.push(unsub);
+  }
+  function monitorStartListeners() {
+    monitorStopListeners();
+    monitorChangeCount = 0;
+    monitorBaselineCount = 0;
+    monitorIssueCount = 0;
+    monitorTransactionCount = 0;
+    monitorTransactionBaselines.clear();
+    monitorFeed = [];
+    renderMonitorFeed();
+    monitorSetStatus(true);
+    monitorObserveStockCollection(collection(db, 'stock_items'), 'stock_items', monitorStockBaseline, false);
+    monitorObserveStockCollection(collection(db, 'store_items'), 'store_items', monitorStoreBaseline, true);
+    ['sales','wholesale_sales','returns','store_purchases','purchase_requests','incoming_inventory','store_to_inventory_requests','tools_machines'].forEach(monitorObserveTransactionCollection);
+    monitorUnsubs.push(onSnapshot(query(collection(db, 'stock_movements'), orderBy('performedAt', 'desc'), limit(500)), function(snap) {
+      if (!monitorMovementBaselineReady) {
+        snap.docs.forEach(function(d) { monitorSeenMovementIds.add(d.id); });
+        monitorMovementBaselineReady = true;
+        monitorAddFeed('Movement baseline loaded', snap.size + ' recent movement records indexed. New movement records will be correlated with stock changes.', 'Ready', false);
+        return;
+      }
+      snap.docChanges().forEach(function(change) {
+        if (change.type !== 'added' || monitorSeenMovementIds.has(change.doc.id)) return;
+        monitorSeenMovementIds.add(change.doc.id);
+        const movement = Object.assign({ id:change.doc.id }, change.doc.data());
+        const itemId = movement.itemId || movement.storeItemId || '';
+        const type = movement.movementType || 'movement';
+        if (!itemId || !monitorMovementHasRelevantDelta(movement)) {
+          monitorAddFeed('Movement recorded', (movement.itemName || itemId || 'Stock item') + ' — ' + type + (movement.reference ? ' (' + movement.reference + ')' : ''), 'Recorded', false);
+          return;
+        }
+        movement._observedAt = Date.now();
+        const movementQueue = monitorRecentMovement.get(itemId) || [];
+        movementQueue.push(movement);
+        monitorRecentMovement.set(itemId, movementQueue.filter(function(m) { return Date.now() - m._observedAt < MONITOR_MATCH_WINDOW_MS; }));
+        const matched = monitorTryMatchPendingStock(itemId);
+        const arithmeticProblems = monitorValidateMovement(movement);
+        if (arithmeticProblems.length) {
+          monitorAddFeed('Movement arithmetic mismatch', (movement.itemName || itemId) + ' — ' + arithmeticProblems.join('; '), 'Review', true);
+        }
+        if (!matched && ['initial','initial_correction'].indexOf(String(type).toLowerCase()) === -1) {
+          const movementKey = movement.id;
+          const pendingMovement = { movement:movement, timer:null };
+          pendingMovement.timer = setTimeout(function() {
+            if (monitorPendingMovement.get(movementKey) !== pendingMovement) return;
+            monitorPendingMovement.delete(movementKey);
+            monitorAddFeed('Movement without observed stock update', (movement.itemName || itemId) + ' — ' + type + ' was recorded, but no matching stock document change was observed within ' + (MONITOR_MATCH_WINDOW_MS / 1000) + ' seconds.', 'Review', true);
+          }, MONITOR_MATCH_WINDOW_MS);
+          monitorPendingMovement.set(movementKey, pendingMovement);
+        }
+      });
+    }, function(error) {
+      monitorAddFeed('Movement listener error', error.message || 'Unable to observe stock movements.', 'Review', true);
+    }));
+    monitorAddFeed('Monitoring started', 'Stage 3.6 correlation-safe listeners attached to Inventory, Store, sales, wholesale sales, returns, Store purchases, purchase approvals, Tools & Machines and stock movements. Transaction records are observed read-only; stock/movement correlation is reported separately.', 'Active', false);
+  }
+  async function setLiveMonitoring(enabled) {
+    if (!isAdmin()) { showToast('Administrator access required.', 'error'); return; }
+    const button = document.getElementById('liveMonitorToggle');
+    if (button) button.disabled = true;
+    try {
+      await setDoc(monitorConfigRef, {
+        enabled: !!enabled,
+        enabledBy: currentUser.uid,
+        enabledByName: (userData && userData.fullName) || 'Administrator',
+        updatedAt: serverTimestamp(),
+        environment: OMO_USE_LIGHT_TESTING ? 'light-test' : 'production',
+        monitorVersion: '3.6.1'
+      }, { merge: true });
+      if (enabled) {
+        monitorEnabled = true;
+        monitorStartListeners();
+        await logAudit('live_monitoring_started', 'Live Activity Monitoring v3.6.1 activated (' + (OMO_USE_LIGHT_TESTING ? 'Light Testing' : 'Production') + ').');
+      } else {
+        monitorEnabled = false;
+        monitorStopListeners();
+        monitorSetStatus(false, 'Monitoring was deactivated. No stock data was changed.');
+        monitorAddFeed('Monitoring stopped', 'Live listeners detached by administrator.', 'Inactive', false);
+        await logAudit('live_monitoring_stopped', 'Live Activity Monitoring deactivated.');
+      }
+    } catch (error) {
+      showToast('Could not update monitoring: ' + (error.message || 'Permission or network error'), 'error');
+      monitorSetStatus(monitorEnabled, 'Monitoring setting could not be saved. Check Firestore permissions and connection.');
+    } finally { if (button) button.disabled = false; }
+  }
+  function initLiveMonitoring() {
+    const button = document.getElementById('liveMonitorToggle');
+    if (button) button.addEventListener('click', function() { setLiveMonitoring(!monitorEnabled); });
+    if (monitorSettingsUnsub) monitorSettingsUnsub();
+    monitorSettingsUnsub = onSnapshot(monitorConfigRef, function(snap) {
+      const data = snap.exists() ? snap.data() : {};
+      const enabled = data.enabled === true;
+      if (enabled && !monitorEnabled) {
+        monitorEnabled = true;
+        monitorStartListeners();
+      } else if (!enabled && monitorEnabled) {
+        monitorEnabled = false;
+        monitorStopListeners();
+        monitorSetStatus(false, 'Monitoring was deactivated by an administrator.');
+      } else {
+        monitorEnabled = enabled;
+        monitorSetStatus(enabled);
+      }
+    }, function(error) {
+      monitorSetStatus(false, 'Monitoring status could not be read: ' + (error.message || 'permission error'));
+    });
+    unsubscribes.push(function() { if (monitorSettingsUnsub) monitorSettingsUnsub(); monitorStopListeners(); });
+  }
   function loadDashboard() {
     cleanup();
     const now = new Date(); const thisMonth = now.getMonth(); const thisYear = now.getFullYear();
@@ -563,7 +1114,7 @@
     // Sales
     unsubscribes.push(onSnapshot(collection(db, 'sales'), function(snap) {
       monthlyRevenue = 0; const sales = snap.docs.map(function(d) { return { id: d.id, ...d.data() }; });
-      sales.forEach(function(s) { if (s.status === 'returned') return; const dt = s.createdAt && s.createdAt.toDate ? s.createdAt.toDate() : new Date(s.createdAt || 0); if (dt.getMonth() === thisMonth && dt.getFullYear() === thisYear) monthlyRevenue += s.totalAmount || 0; });
+      sales.forEach(function(s) { if (s.status === 'returned' || s.isCompanySale || s.isExchange || s.exchangeType) return; const dt = s.createdAt && s.createdAt.toDate ? s.createdAt.toDate() : new Date(s.createdAt || 0); if (dt.getMonth() === thisMonth && dt.getFullYear() === thisYear) monthlyRevenue += s.totalAmount || 0; });
       updateMoneyDisplay();
       const tbody = document.getElementById('recentSalesTable');
       if (tbody) {
@@ -666,16 +1217,19 @@
       const snap = await getDoc(doc(db, 'users', u.uid));
       if (!snap.exists() || (snap.data().role !== 'admin' && snap.data().role !== 'super_admin')) { await signOut(auth); window.location.href = 'auth.html'; return; }
       userData = snap.data();
+      renderLightTestingControl();
       document.getElementById('userName').textContent = (userData.fullName ? userData.fullName.split(' ')[0] : 'Admin');
       document.getElementById('userRole').textContent = userData.role === 'super_admin' ? 'Super Admin' : 'Admin';
       document.getElementById('userAvatar').textContent = (userData.fullName || 'A').charAt(0).toUpperCase();
       document.getElementById('currentDate').textContent = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-      buildSidebar(); loadDashboard();
+      buildSidebar(); loadDashboard(); initLiveMonitoring();
       await logAudit('dashboard_view', 'Admin viewed dashboard');
     } catch (error) { showToast('Error loading', 'error'); }
   });
 
   window.addEventListener('beforeunload', cleanup);
 </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

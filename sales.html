@@ -330,6 +330,7 @@
     }
     @media (max-width:480px) { .stats-grid { grid-template-columns:1fr; } }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -415,16 +416,39 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, deleteDoc, setDoc, increment, writeBatch, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, deleteDoc, setDoc, increment, runTransaction, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { accountingTransactionDocument, linkAccountingMovement } from './accounting-core.js';
 
-  const firebaseConfig = {
-    apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-    authDomain: "fashion-46e5d.firebaseapp.com",
-    projectId: "fashion-46e5d",
-    storageBucket: "fashion-46e5d.firebasestorage.app",
-    messagingSenderId: "408062284317",
-    appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-  };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -446,6 +470,7 @@
 
   let currentUser = null, userData = null, unsubscribes = [];
   let allSales = [], allReturns = [], allCustomers = [], allStockItems = [], allStoreItems = [];
+  let regularServerSales = [], wholesaleServerSales = [];
   let selectedPayment = 'cash', customerType = 'existing';
   let statsRevealed = false, selectedReturnAction = 'refund';
   let adminPins = new Set();
@@ -468,6 +493,8 @@
     reason: '' 
   };
   let offlineSales = JSON.parse(localStorage.getItem('offlineSales') || '[]');
+  let isSyncingOfflineSales = false;
+  let salePersistenceLocks = new Map();
   let pendingCustomers = JSON.parse(localStorage.getItem('pendingCustomers') || '[]');
 
   let draftTabs = JSON.parse(localStorage.getItem('draftTabs') || '[]');
@@ -640,8 +667,8 @@
         return existingId;
       }
       
-      var custRef = doc(collection(db, 'customers'));
-      await setDoc(custRef, Object.assign({}, customerData, { createdAt: serverTimestamp() }));
+      var custRef = doc(db, 'customers', stableCustomerDocumentId(customerData));
+      await setDoc(custRef, Object.assign({}, customerData, { createdAt: serverTimestamp() }), { merge: true });
       
       markCustomerSynced(customerData.phone, custRef.id);
       return custRef.id;
@@ -893,143 +920,390 @@
     isProcessingQueue = false;
   }
 
-  function saveOfflineSale(saleData) {
-    var exists = offlineSales.some(function(s) {
-      return s.receiptNumber === saleData.receiptNumber ||
-             (s.id && s.id === saleData.id) ||
-             (s._localId && s._localId === saleData._localId) ||
-             (s.customerPhone === saleData.customerPhone && 
-              s.totalAmount === saleData.totalAmount &&
-              Math.abs(new Date(s.createdAt || s._queuedAt || 0) - new Date(saleData.createdAt || saleData._queuedAt || 0)) < 5000);
-    });
-    
-    if (exists) {
-      console.warn('⚠️ Sale already in offline queue, generating new receipt:', saleData.receiptNumber);
-      const prefix = saleData._type === 'wholesale' ? 'WSL' : 'RCP';
-      const timestamp = Date.now();
-      const random = Math.random().toString(36).substr(2, 8).toUpperCase();
-      saleData.receiptNumber = prefix + '-' + timestamp + '-' + random;
-      saleData._localId = 'local_' + Date.now() + '_' + Math.random().toString(36).substr(2, 8);
-      saleData._duplicateFixed = true;
+  function stableCustomerDocumentId(customerData, fallbackId) {
+    var digits = String(customerData && customerData.phone || '').replace(/\D/g, '');
+    if (digits) return 'customer_phone_' + digits;
+    var fallback = String(fallbackId || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_');
+    return 'customer_' + fallback;
+  }
+
+  function ensureSaleSyncIdentity(saleData) {
+    if (!saleData._localId) {
+      saleData._localId = 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
     }
-    
-    var inMemory = allSales.some(function(s) {
-      return s.receiptNumber === saleData.receiptNumber;
-    });
-    
-    if (inMemory) {
-      console.warn('⚠️ Receipt already in memory, generating another new one');
-      const prefix = saleData._type === 'wholesale' ? 'WSL' : 'RCP';
-      const uuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-        const r = Math.random() * 16 | 0;
-        const v = c === 'x' ? r : (r & 0x3 | 0x8);
-        return v.toString(16);
-      }).toUpperCase();
-      saleData.receiptNumber = prefix + '-' + uuid;
+    var safeLocalId = String(saleData._localId).replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!saleData._firestoreId) saleData._firestoreId = 'sale_' + safeLocalId;
+    if (!saleData.transactionId) saleData.transactionId = saleData._firestoreId;
+    if (saleData._newCustomer && saleData._customerData && !saleData._customerFirestoreId) {
+      saleData._customerFirestoreId = stableCustomerDocumentId(saleData._customerData, safeLocalId);
     }
-    
-    offlineSales.push(saleData);
+    return saleData;
+  }
+
+  function persistOfflineQueueEntry(saleData) {
+    ensureSaleSyncIdentity(saleData);
+    var index = offlineSales.findIndex(function(s) {
+      return (s._localId && s._localId === saleData._localId) ||
+             (s.receiptNumber && s.receiptNumber === saleData.receiptNumber);
+    });
+    if (index >= 0) offlineSales[index] = saleData;
+    else offlineSales.push(saleData);
     localStorage.setItem('offlineSales', JSON.stringify(offlineSales));
-    
-    var inAllSales = allSales.some(function(s) {
-      return s.receiptNumber === saleData.receiptNumber ||
-             (s.id && s.id === saleData.id) ||
-             (s._localId && s._localId === saleData._localId);
+  }
+
+  function removeOfflineQueueEntry(saleData) {
+    offlineSales = offlineSales.filter(function(s) {
+      return !((s._localId && s._localId === saleData._localId) ||
+               (s._firestoreId && s._firestoreId === saleData._firestoreId));
     });
-    
-    if (!inAllSales) {
-      allSales.unshift(saleData);
+    localStorage.setItem('offlineSales', JSON.stringify(offlineSales));
+  }
+
+  function markSaleAsSynced(saleData, firestoreId) {
+    saleData.id = firestoreId;
+    saleData._synced = true;
+    saleData._syncState = 'synced';
+    delete saleData._syncError;
+    var localSale = allSales.find(function(s) {
+      return (s._localId && s._localId === saleData._localId) ||
+             (s.receiptNumber && s.receiptNumber === saleData.receiptNumber);
+    });
+    if (localSale) {
+      localSale.id = firestoreId;
+      localSale._firestoreId = saleData._firestoreId;
+      localSale._synced = true;
+      localSale._syncState = 'synced';
+      delete localSale._syncError;
     }
-    
+    removeOfflineQueueEntry(saleData);
+  }
+
+  function saveOfflineSale(saleData) {
+    ensureSaleSyncIdentity(saleData);
+    saleData._synced = false;
+    saleData._syncState = 'pending';
+    persistOfflineQueueEntry(saleData);
+
+    var inAllSales = allSales.some(function(s) {
+      return (s._localId && s._localId === saleData._localId) ||
+             (s.receiptNumber && s.receiptNumber === saleData.receiptNumber);
+    });
+    if (!inAllSales) allSales.unshift(saleData);
+
     renderSales();
     updateDebugPanel();
     updateStats();
   }
 
+  async function persistSaleTransaction(saleData) {
+    ensureSaleSyncIdentity(saleData);
+    var lockKey = saleData._localId;
+    if (salePersistenceLocks.has(lockKey)) return salePersistenceLocks.get(lockKey);
+    var pendingSave = persistSaleTransactionUnlocked(saleData);
+    salePersistenceLocks.set(lockKey, pendingSave);
+    try {
+      return await pendingSave;
+    } finally {
+      if (salePersistenceLocks.get(lockKey) === pendingSave) salePersistenceLocks.delete(lockKey);
+    }
+  }
+
+  async function persistSaleTransactionUnlocked(saleData) {
+    ensureSaleSyncIdentity(saleData);
+    var collectionName = saleData._type === 'wholesale' ? 'wholesale_sales' : 'sales';
+
+    // A receipt already present means a previous atomic Firestore write may have committed
+    // even if the browser never received its acknowledgement. Never deduct stock again.
+    var existingQuery = query(collection(db, collectionName), where('receiptNumber', '==', saleData.receiptNumber));
+    var existingSnap = await getDocs(existingQuery);
+    if (!existingSnap.empty) {
+      var existingSaleDoc = existingSnap.docs[0];
+      var existingSaleData = existingSaleDoc.data() || {};
+      if (saleData._newCustomer && saleData._customerData && existingSaleData.customerId) {
+        markCustomerSynced(saleData._customerData.phone, existingSaleData.customerId);
+      }
+      return existingSaleDoc.id;
+    }
+
+    var saleRef = doc(db, collectionName, saleData._firestoreId);
+    var deterministicSnap = await getDoc(saleRef);
+    if (deterministicSnap.exists()) {
+      var deterministicSaleData = deterministicSnap.data() || {};
+      if (saleData._newCustomer && saleData._customerData && deterministicSaleData.customerId) {
+        markCustomerSynced(saleData._customerData.phone, deterministicSaleData.customerId);
+      }
+      return saleRef.id;
+    }
+
+    var customerId = saleData.customerId || '';
+    var newCustomerRef = null;
+
+    if (saleData._newCustomer && saleData._customerData) {
+      var alreadyCreated = pendingCustomers.find(function(c) {
+        return c.phone === saleData._customerData.phone && c._synced && c._firestoreId;
+      });
+      if (alreadyCreated) {
+        customerId = alreadyCreated._firestoreId;
+      } else {
+        var customerLookup = await getDocs(query(collection(db, 'customers'), where('phone', '==', saleData._customerData.phone)));
+        if (!customerLookup.empty) {
+          customerId = customerLookup.docs[0].id;
+          markCustomerSynced(saleData._customerData.phone, customerId);
+        } else {
+          newCustomerRef = doc(db, 'customers', saleData._customerFirestoreId);
+          customerId = newCustomerRef.id;
+        }
+      }
+    }
+
+    var cleanData = Object.assign({}, saleData);
+    [
+      '_type', '_newCustomer', '_customerData', '_stockUpdates', '_movements',
+      '_localId', '_synced', '_syncState', '_syncError', '_firestoreId',
+      '_customerFirestoreId', '_customerType', '_borrowedItems', '_duplicateFixed',
+      '_receiptGeneration', '_queuedAt'
+    ].forEach(function(key) { delete cleanData[key]; });
+    cleanData.customerId = customerId;
+    cleanData.transactionId = saleData.transactionId || saleData._firestoreId;
+    cleanData.transactionType = saleData._type === 'wholesale' ? 'wholesale_sale' : (saleData.isCompanySale ? 'company_use' : 'normal_sale');
+    cleanData.revenueEligible = !saleData.isCompanySale;
+    cleanData.createdAt = serverTimestamp();
+
+    // A Firestore transaction serializes concurrent retries across tabs/devices.
+    // Only the first transaction can create this deterministic sale document and
+    // apply its stock/customer effects; later attempts see it and do nothing.
+    var transactionResult = await runTransaction(db, async function(transaction) {
+      var currentSale = await transaction.get(saleRef);
+      if (currentSale.exists()) {
+        var existingData = currentSale.data() || {};
+        return { id: saleRef.id, customerId: existingData.customerId || customerId, alreadySaved: true };
+      }
+
+      // Read every affected document before issuing any transaction writes.
+      var newCustomerSnapshot = null;
+      if (newCustomerRef) newCustomerSnapshot = await transaction.get(newCustomerRef);
+
+      var stockPlans = new Map();
+      if (Array.isArray(saleData._stockUpdates)) {
+        for (var stockIndex = 0; stockIndex < saleData._stockUpdates.length; stockIndex++) {
+          var stockUpdate = saleData._stockUpdates[stockIndex];
+          var stockKey = stockUpdate.collection + '/' + stockUpdate.id;
+          var stockPlan = stockPlans.get(stockKey);
+          if (!stockPlan) {
+            var stockRef = doc(db, stockUpdate.collection, stockUpdate.id);
+            var stockSnapshot = await transaction.get(stockRef);
+            if (!stockSnapshot.exists()) throw new Error('Stock record no longer exists: ' + stockUpdate.id);
+            stockPlan = { ref: stockRef, current: stockSnapshot.data() || {}, delta: {}, fallback: {} };
+            stockPlans.set(stockKey, stockPlan);
+          }
+          if (stockUpdate.delta && typeof stockUpdate.delta === 'object') {
+            Object.keys(stockUpdate.delta).forEach(function(field) {
+              stockPlan.delta[field] = safeNumber(stockPlan.delta[field], 0) + safeNumber(stockUpdate.delta[field], 0);
+            });
+          } else if (stockUpdate.data) {
+            Object.keys(stockUpdate.data).forEach(function(field) {
+              if (field !== 'updatedAt') stockPlan.fallback[field] = stockUpdate.data[field];
+            });
+          }
+        }
+      }
+
+      if (newCustomerRef) {
+        if (newCustomerSnapshot && newCustomerSnapshot.exists()) {
+          transaction.update(newCustomerRef, {
+            totalSpent: increment(saleData.totalAmount),
+            purchaseCount: increment(1),
+            lastPurchase: serverTimestamp()
+          });
+        } else {
+          transaction.set(newCustomerRef, Object.assign({}, saleData._customerData, {
+            createdAt: serverTimestamp(), status: 'pending_approval',
+            totalSpent: safeNumber(saleData.totalAmount, 0), purchaseCount: 1,
+            lastPurchase: serverTimestamp()
+          }), { merge: true });
+        }
+      }
+      transaction.set(saleRef, cleanData);
+      var accountingType = saleData._type === 'wholesale' ? 'wholesale_sale' : (saleData.isCompanySale ? 'company_use' : 'normal_sale');
+      var accountingItems = (saleData.items || []).map(function(it) { return { itemId: it.id || '', itemName: it.name || '', quantity: safeNumber(it.quantity || it.pieces, 0), size: it.size || '1', unitPrice: safeNumber(it.unitPrice, 0), costSnapshot: it.costSnapshot || null }; });
+      var accountingRef = doc(db, 'business_transactions', saleData.transactionId || saleData._firestoreId);
+      var costByLocation = { inventory: 0, store: 0 };
+      var costValuationComplete = true;
+      stockPlans.forEach(function(plan, key) {
+        var location = key.indexOf('store_items/') === 0 ? 'store' : 'inventory';
+        var costs = { unitQty: 'unitCost', halfQty: 'halfCost', quarterQty: 'quarterCost', yardQty: 'yardCost' };
+        var quantityDeltas = Object.assign({}, plan.delta || {});
+        ['unitQty','halfQty','quarterQty','yardQty','bundleQty'].forEach(function(field) {
+          if (quantityDeltas[field] === undefined && typeof plan.fallback[field] === 'number') {
+            quantityDeltas[field] = Number(plan.fallback[field]) - (Number(plan.current[field]) || 0);
+          }
+        });
+        Object.keys(quantityDeltas).forEach(function(field) {
+          var delta = Number(quantityDeltas[field]) || 0;
+          var costField = costs[field];
+          if (field === 'bundleQty' && plan.current.itemType === 'measured') costField = 'bundleCost';
+          if (delta >= 0 || !costField) return;
+          var unitCost = Number(plan.current[costField]) || 0;
+          if (unitCost <= 0) { costValuationComplete = false; return; }
+          costByLocation[location] += Math.abs(delta) * unitCost;
+        });
+      });
+      costByLocation.inventory = Math.round(costByLocation.inventory * 100) / 100;
+      costByLocation.store = Math.round(costByLocation.store * 100) / 100;
+      var calculatedCostAmount = costValuationComplete ? Math.round((costByLocation.inventory + costByLocation.store) * 100) / 100 : 0;
+      transaction.set(accountingRef, accountingTransactionDocument({
+        transactionId: saleData.transactionId || saleData._firestoreId, transactionType: accountingType, status: 'completed',
+        sourcePage: 'sales.html', sourceCollection: collectionName, sourceDocumentId: saleRef.id, reference: saleData.receiptNumber,
+        amount: safeNumber(saleData.totalAmount, 0), revenueAmount: saleData.isCompanySale ? 0 : safeNumber(saleData.totalAmount, 0),
+        items: accountingItems, locations: accountingType === 'wholesale_sale' ? ['store', 'inventory'] : ['inventory'],
+        performedBy: saleData.attendantId || '', performedByName: saleData.attendantName || '', paymentMethod: saleData.paymentMethod || '', costAmount: calculatedCostAmount, costByLocation: costByLocation, costValuationComplete: costValuationComplete,
+        note: saleData.isCompanySale ? 'Internal company use; stock deducted, no customer revenue.' : '', serverTimestamp: serverTimestamp
+      }));
+
+      stockPlans.forEach(function(plan) {
+        var stockWrite = Object.assign({}, plan.fallback);
+        Object.keys(plan.delta).forEach(function(field) {
+          var nextQuantity = safeNumber(plan.current[field], 0) + plan.delta[field];
+          if (['unitQty', 'halfQty', 'quarterQty', 'yardQty', 'bundleQty', 'packQty'].indexOf(field) !== -1 && nextQuantity < 0) {
+            throw new Error('Insufficient stock at save time for ' + (plan.current.name || 'this item') + '. Refresh inventory and retry the sale.');
+          }
+          stockWrite[field] = nextQuantity;
+        });
+        stockWrite.updatedAt = serverTimestamp();
+        transaction.update(plan.ref, stockWrite);
+      });
+
+      if (Array.isArray(saleData._movements)) {
+        var movementRunningBalances = new Map();
+        var movementQuantityFields = {
+          unit: 'unitQty',
+          half: 'halfQty',
+          quarter: 'quarterQty',
+          yard: 'yardQty',
+          bundle: 'bundleQty'
+        };
+        saleData._movements.forEach(function(movement, index) {
+          var movementId = saleData._firestoreId + '_movement_' + String(index).padStart(3, '0');
+          var movementRef = doc(db, 'stock_movements', movementId);
+          var movementForAccounting = Object.assign({}, movement);
+          if (saleData.isCompanySale) movementForAccounting.movementType = 'company_use';
+          var movementWrite = Object.assign({}, linkAccountingMovement(movementForAccounting, saleData.transactionId || saleData._firestoreId, accountingType, movement.movementType === 'wholesale_sale' ? 'store' : 'inventory', saleData.isCompanySale ? 'company_use' : 'customer'), { performedAt: serverTimestamp() });
+
+          var movementCollection = movement.movementType === 'wholesale_sale' ? 'store_items' : 'stock_items';
+          var movementPlanKey = movementCollection + '/' + movement.itemId;
+          var movementPlan = stockPlans.get(movementPlanKey);
+          if (!movementPlan) {
+            var alternateKey = (movementCollection === 'store_items' ? 'stock_items/' : 'store_items/') + movement.itemId;
+            movementPlanKey = alternateKey;
+            movementPlan = stockPlans.get(alternateKey);
+          }
+
+          if (movementPlan) {
+            var runningBalance = movementRunningBalances.get(movementPlanKey);
+            if (!runningBalance) {
+              runningBalance = Object.assign({}, movementPlan.current || {});
+            }
+            Object.keys(movementQuantityFields).forEach(function(changeKey) {
+              var field = movementQuantityFields[changeKey];
+              var changeValue = safeNumber(movement.change && movement.change[changeKey], 0);
+              if (changeValue === 0) return;
+              var beforeValue = safeNumber(runningBalance[field], 0);
+              var afterValue = beforeValue + changeValue;
+              if (changeKey === 'unit') {
+                movementWrite.beforeUnit = beforeValue;
+                movementWrite.afterUnit = afterValue;
+              } else if (changeKey === 'half') {
+                movementWrite.beforeHalf = beforeValue;
+                movementWrite.afterHalf = afterValue;
+              } else if (changeKey === 'quarter') {
+                movementWrite.beforeQuarter = beforeValue;
+                movementWrite.afterQuarter = afterValue;
+              } else if (changeKey === 'yard') {
+                movementWrite.beforeYard = beforeValue;
+                movementWrite.afterYard = afterValue;
+              } else if (changeKey === 'bundle') {
+                movementWrite.beforeBundle = beforeValue;
+                movementWrite.afterBundle = afterValue;
+              }
+              runningBalance[field] = afterValue;
+            });
+            movementRunningBalances.set(movementPlanKey, runningBalance);
+          }
+
+          transaction.set(movementRef, movementWrite);
+        });
+      }
+
+      if (customerId && !saleData.isCompanySale && saleData._type !== 'wholesale' && !newCustomerRef) {
+        transaction.update(doc(db, 'customers', customerId), {
+          totalSpent: increment(saleData.totalAmount),
+          purchaseCount: increment(1),
+          lastPurchase: serverTimestamp()
+        });
+      }
+      return { id: saleRef.id, customerId: customerId, alreadySaved: false };
+    });
+
+    if (newCustomerRef && transactionResult.customerId) {
+      markCustomerSynced(saleData._customerData.phone, transactionResult.customerId);
+    }
+    return transactionResult.id;
+  }
+
   async function syncOfflineSales() {
-    if (!isOnline || offlineSales.length === 0) return;
-    
+    if (!isOnline || offlineSales.length === 0 || isSyncingOfflineSales) return;
+    isSyncingOfflineSales = true;
     localStorage.setItem('lastSyncAttempt', Date.now().toString());
-    
+
     var toSync = offlineSales.slice();
     var failedSales = [];
     var successCount = 0;
-    
-    showToast('Syncing ' + toSync.length + ' offline sale(s)...', 'warning');
-    
-    for (var i = 0; i < toSync.length; i++) {
-      var saleData = toSync[i];
-      try {
-        var batch = writeBatch(db);
-        var customerId = saleData.customerId || '';
-        
-        if (saleData._newCustomer && saleData._customerData) {
-          var syncedCustomer = pendingCustomers.find(function(c) {
-            return c.phone === saleData._customerData.phone && c._synced && c._firestoreId;
-          });
-          
-          if (syncedCustomer) {
-            customerId = syncedCustomer._firestoreId;
-          } else {
-            var custRef = doc(collection(db, 'customers'));
-            batch.set(custRef, Object.assign({}, saleData._customerData, { createdAt: serverTimestamp() }));
-            customerId = custRef.id;
-          }
+    showToast('Syncing ' + toSync.length + ' pending sale(s)...', 'warning');
+
+    try {
+      for (var i = 0; i < toSync.length; i++) {
+        var saleData = toSync[i];
+        try {
+          ensureSaleSyncIdentity(saleData);
+          saleData._syncState = 'syncing';
+          persistOfflineQueueEntry(saleData);
+          var savedId = await persistSaleTransaction(saleData);
+          markSaleAsSynced(saleData, savedId);
+          successCount++;
+          try {
+            await logAudit('sale_saved_firestore', 'Sale ' + saleData.receiptNumber + ' synced to Firestore', {
+              receiptNumber: saleData.receiptNumber, firestoreId: savedId, syncMethod: 'retry'
+            });
+          } catch (auditError) { console.warn('Sale sync audit could not be written:', auditError); }
+        } catch (e) {
+          console.error('Sync failed for sale:', e);
+          saleData._synced = false;
+          saleData._syncState = 'pending';
+          saleData._syncError = e && e.message ? e.message : String(e);
+          failedSales.push(saleData);
+          var errors = JSON.parse(localStorage.getItem('syncErrors') || '[]');
+          errors.push('Sale sync failed: ' + (saleData.receiptNumber || 'N/A') + ' - ' + saleData._syncError);
+          localStorage.setItem('syncErrors', JSON.stringify(errors.slice(-20)));
         }
-        
-        var collectionName = saleData._type === 'wholesale' ? 'wholesale_sales' : 'sales';
-        var saleRef = doc(collection(db, collectionName));
-        var cleanData = Object.assign({}, saleData);
-        delete cleanData._type; delete cleanData._newCustomer; delete cleanData._customerData;
-        delete cleanData._stockUpdates; delete cleanData._movements; delete cleanData._localId; delete cleanData._synced;
-        delete cleanData._customerType; delete cleanData._borrowedItems; delete cleanData._duplicateFixed;
-        cleanData.customerId = customerId;
-        cleanData.createdAt = serverTimestamp();
-        batch.set(saleRef, cleanData);
-        
-        if (saleData._stockUpdates) {
-          for (var j = 0; j < saleData._stockUpdates.length; j++) {
-            var update = saleData._stockUpdates[j];
-            batch.update(doc(db, update.collection, update.id), update.data);
-          }
-        }
-        
-        if (saleData._movements) {
-          for (var k = 0; k < saleData._movements.length; k++) {
-            var mov = saleData._movements[k];
-            var movRef = doc(collection(db, 'stock_movements'));
-            batch.set(movRef, Object.assign({}, mov, { performedAt: serverTimestamp() }));
-          }
-        }
-        
-        await batch.commit();
-        
-        var syncedSale = allSales.find(function(s) { return s._localId === saleData._localId; });
-        if (syncedSale) { syncedSale.id = saleRef.id; syncedSale._synced = true; }
-        
-        successCount++;
-      } catch (e) {
-        console.error('Sync failed for sale:', e);
-        failedSales.push(saleData);
-        
-        var errors = JSON.parse(localStorage.getItem('syncErrors') || '[]');
-        errors.push('Sale sync failed: ' + (saleData.receiptNumber || 'N/A') + ' - ' + e.message);
-        localStorage.setItem('syncErrors', JSON.stringify(errors.slice(-20)));
       }
-    }
-    
-    offlineSales = failedSales;
-    localStorage.setItem('offlineSales', JSON.stringify(offlineSales));
-    
-    renderSales();
-    updateDebugPanel();
-    
-    if (successCount > 0 && failedSales.length === 0) {
-      showToast('All ' + successCount + ' offline sales synced!', 'success');
-    } else if (successCount > 0 && failedSales.length > 0) {
-      showToast(successCount + ' synced, ' + failedSales.length + ' failed. Will retry.', 'warning');
-    } else if (failedSales.length > 0) {
-      showToast('All ' + failedSales.length + ' sales failed to sync. Will retry.', 'error');
+    } finally {
+      var attemptedIds = new Set(toSync.map(function(s) { return s._localId || s.receiptNumber; }));
+      var newlyQueued = offlineSales.filter(function(s) {
+        return !attemptedIds.has(s._localId || s.receiptNumber) && !s._synced;
+      });
+      offlineSales = failedSales.concat(newlyQueued);
+      localStorage.setItem('offlineSales', JSON.stringify(offlineSales));
+      isSyncingOfflineSales = false;
+      renderSales();
+      updateDebugPanel();
+
+      if (successCount > 0 && failedSales.length === 0) {
+        showToast('All ' + successCount + ' pending sale(s) synced successfully.', 'success');
+      } else if (successCount > 0 && failedSales.length > 0) {
+        showToast(successCount + ' synced; ' + failedSales.length + ' still pending. Check connection or permissions.', 'warning');
+      } else if (failedSales.length > 0) {
+        showToast(failedSales.length + ' sale(s) still pending sync. ' + (failedSales[0]._syncError || ''), 'error');
+      }
     }
   }
 
@@ -1160,7 +1434,52 @@
   
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { hideModal(); closeSidebar(); } });
 
-  function buildSidebar() {
+  function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
     var nav = safeGetEl('sidebarNav'); if (!nav) return;
     var dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
     nav.innerHTML = '<div class="nav-section"><div class="nav-section-title">OVERVIEW</div>' +
@@ -1178,6 +1497,7 @@
       (isAdmin() ? '<div class="nav-section"><div class="nav-section-title">MANAGEMENT</div>' +
       '<button class="nav-item" onclick="navigateTo(\'staff-management.html\')"><i class="fas fa-users-cog"></i><span>Staff</span></button>' +
       '<button class="nav-item" onclick="navigateTo(\'finance.html\')"><i class="fas fa-chart-line"></i><span>Finance</span></button>' +
+      '<button class="nav-item" onclick="navigateTo(\'accounting.html\')"><i class="fas fa-receipt"></i><span>Accounting Ledger</span></button>' +
       '<button class="nav-item" onclick="navigateTo(\'audit.html\')"><i class="fas fa-history"></i><span>Audit</span></button>' +
       '</div>' : '') +
       '<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>';
@@ -1191,6 +1511,17 @@
       });
     }
   }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'sales.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
 
   async function loadAdminPins() {
     try {
@@ -1479,7 +1810,7 @@
   }
 
   function getSizeLabel(size) {
-    var labels = { '1': 'Unit', '0.5': '½', '0.25': '¼', 'half': '½', 'quarter': '¼', 'pack': 'Pack', 'bundle': 'Bundle' };
+    var labels = { '1': 'Unit', '0.5': '½', '0.25': '¼', 'half': '½', 'quarter': '¼', 'pack': 'Pack', 'bundle': 'Bundle', 'yard': 'Yard' };
     return labels[size] || 'Unit';
   }
 
@@ -1498,15 +1829,23 @@
         stockInfo = '(U:' + unitQty + ', H:' + (i.halfQty||0) + ', Q:' + (i.quarterQty||0) + ')';
       } else if (i.itemType === 'pack_bundle') {
         stockInfo = '(Units:' + unitQty + ', Packs:' + packQty + ')';
+      } else if (i.itemType === 'measured') {
+        stockInfo = '(Yards:' + (i.yardQty||0) + ', Bundles:' + (i.bundleQty||0) + ')';
       } else {
         stockInfo = '(' + unitQty + ')';
       }
-      return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + '" data-price="' + (i.unitPrice||0) + '" data-halfprice="' + (i.halfPrice||0) + '" data-quarterprice="' + (i.quarterPrice||0) + '" data-packprice="' + (i.packPrice||0) + '" data-bundleprice="' + (i.bundlePrice||0) + '" data-packsize="' + (i.packSize||12) + '" data-bundlesize="' + (i.bundleSize||50) + '" data-stock="' + unitQty + '" data-halfstock="' + (i.halfQty||0) + '" data-quarterstock="' + (i.quarterQty||0) + '" data-packstock="' + packQty + '" data-bundlestock="' + (i.bundleQty||0) + '">' + label + ' ' + escapeHtml(i.name||'') + ' - ' + formatCurrency(i.unitPrice||0) + ' ' + stockInfo + '</option>';
+      var priceInfo = i.itemType === 'measured' ? ('Yard ' + formatCurrency(i.pricePerYard||0) + ' · Bundle ' + formatCurrency(i.bundlePrice||0)) : formatCurrency(i.unitPrice||0);
+      return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + '" data-price="' + (i.unitPrice||0) + '" data-halfprice="' + (i.halfPrice||0) + '" data-quarterprice="' + (i.quarterPrice||0) + '" data-packprice="' + (i.packPrice||0) + '" data-bundleprice="' + (i.bundlePrice||0) + '" data-yardprice="' + (i.pricePerYard||0) + '" data-yardstock="' + (i.yardQty||0) + '" data-packsize="' + (i.packSize||12) + '" data-bundlesize="' + (i.bundleSize||50) + '" data-stock="' + unitQty + '" data-halfstock="' + (i.halfQty||0) + '" data-quarterstock="' + (i.quarterQty||0) + '" data-packstock="' + packQty + '" data-bundlestock="' + (i.bundleQty||0) + '">' + label + ' ' + escapeHtml(i.name||'') + ' - ' + priceInfo + ' ' + stockInfo + '</option>';
     }).join('');
   }
 
   function getSizeOptions(item) {
     var opts = [];
+    if (item && item.itemType === 'measured') {
+      if (safeNumber(item.pricePerYard, 0) > 0) opts.push({ value: 'yard', label: '📏 Yard' });
+      if (safeNumber(item.bundlePrice, 0) > 0) opts.push({ value: 'bundle', label: '📦 Bundle' });
+      return opts;
+    }
     if (safeNumber(item.unitPrice, 0) > 0) opts.push({ value: '1', label: '1 (Unit)' });
     if (safeNumber(item.halfPrice, 0) > 0) opts.push({ value: '0.5', label: '½ (Half)' });
     if (safeNumber(item.quarterPrice, 0) > 0) opts.push({ value: '0.25', label: '¼ (Quarter)' });
@@ -1521,12 +1860,14 @@
     if (size === '0.25' || size === '¼' || size === 'quarter') return safeNumber(item.quarterQty, 0);
     if (size === 'pack') return safeNumber(item.packQty, 0);
     if (size === 'bundle') return safeNumber(item.bundleQty, 0);
+    if (size === 'yard') return safeNumber(item.yardQty, 0);
     return safeNumber(item.unitQty, 0);
   }
 
   function getDeductQuantity(item, size, qty) {
     if (size === 'pack') return qty * (parseInt(item.packSize) || 12);
-    if (size === 'bundle') return qty * (parseInt(item.bundleSize) || 50);
+    if (size === 'bundle') return item.itemType === 'measured' ? qty : qty * (parseInt(item.bundleSize) || 50);
+    if (size === 'yard') return qty;
     return qty;
   }
 
@@ -1983,12 +2324,15 @@
     var container = safeGetEl(containerId);
     if (!container) return;
     
-    var splitSection = container.parentElement.querySelector('.split-payment-section');
+    var splitSection = document.getElementById('splitPayment_' + containerId) || (container.parentElement && container.parentElement.querySelector('.split-payment-section'));
     if (!splitSection) return;
     
-    var cashInput = splitSection.querySelector('.split-row:first-child input');
-    var secondInput = splitSection.querySelector('.split-row:last-child input');
-    var totalDisplay = splitSection.querySelector('.split-total-display');
+    // Do not use .split-row:last-child: the total/validation elements follow
+    // the second row, which made the second payment input resolve to null.
+    var splitInputs = splitSection.querySelectorAll('.split-row input');
+    var cashInput = splitInputs.length > 0 ? splitInputs[0] : null;
+    var secondInput = splitInputs.length > 1 ? splitInputs[1] : null;
+    var totalDisplay = splitSection.querySelector('.split-total-display') || splitSection.querySelector('[id^="splitTotal_"]')?.parentElement;
     
     if (!totalDisplay) {
       var displayDiv = document.createElement('div');
@@ -1999,7 +2343,7 @@
       totalDisplay = displayDiv;
     }
     
-    var totalAmountSpan = totalDisplay.querySelector('.split-total-amount');
+    var totalAmountSpan = totalDisplay.querySelector('.split-total-amount') || totalDisplay.querySelector('[id^="splitTotal_"]');
     
     function updateSplitTotal() {
       var cash = parseFloat(cashInput ? cashInput.value : 0) || 0;
@@ -2059,106 +2403,93 @@
     
     container._splitValidation = validateSplitPayment;
     container._splitUpdate = updateSplitTotal;
+    updateSplitTotal();
+    validateSplitPayment();
+  }
+
+  function rebuildSalesFromSnapshots() {
+    // Keep both Firestore collections separate. A snapshot from one collection
+    // must never erase records loaded from the other collection.
+    var serverSales = regularServerSales.concat(wholesaleServerSales);
+    var serverIds = new Set(serverSales.map(function(s) { return s.id || s._serverId; }));
+    var serverReceipts = new Set(serverSales.map(function(s) { return s.receiptNumber; }).filter(Boolean));
+
+    // Preserve optimistic/in-flight rows as well as the durable offline queue.
+    // Firestore can emit another collection snapshot while a sale is still saving.
+    var localCandidates = offlineSales.concat(allSales.filter(function(s) {
+      return s && s._localId && !s._synced;
+    }));
+    var localSeenIds = new Set();
+    var localSeenReceipts = new Set();
+    var localPending = localCandidates.filter(function(s) {
+      if (!s || s._synced) return false;
+      if (s.id && serverIds.has(s.id)) return false;
+      if (s.receiptNumber && serverReceipts.has(s.receiptNumber)) return false;
+      var localId = s._localId || s.id || s.receiptNumber;
+      if (localId && localSeenIds.has(localId)) return false;
+      if (s.receiptNumber && localSeenReceipts.has(s.receiptNumber)) return false;
+      if (localId) localSeenIds.add(localId);
+      if (s.receiptNumber) localSeenReceipts.add(s.receiptNumber);
+      return true;
+    });
+
+    var seenIds = new Set();
+    var seenReceipts = new Set();
+    allSales = serverSales.concat(localPending).filter(function(s) {
+      var id = s.id || s._serverId || s._localId;
+      if (id && seenIds.has(id)) return false;
+      if (s.receiptNumber && seenReceipts.has(s.receiptNumber)) return false;
+      if (id) seenIds.add(id);
+      if (s.receiptNumber) seenReceipts.add(s.receiptNumber);
+      return true;
+    });
+
+    processedSaleIds.clear();
+    serverSales.forEach(function(s) {
+      if (s.id || s._serverId) processedSaleIds.add(s.id || s._serverId);
+    });
+    renderSales();
+    updateDebugPanel();
   }
 
   function loadSales() {
     cleanup();
-    
+    regularServerSales = [];
+    wholesaleServerSales = [];
     processedSaleIds.clear();
-    
+
     var salesQuery = query(collection(db, 'sales'), orderBy('createdAt', 'desc'));
     unsubscribes.push(onSnapshot(salesQuery, function(snap) {
-      var serverSales = snap.docs.map(function(d) { 
-        var data = d.data();
-        var saleId = d.id;
-        
-        if (processedSaleIds.has(saleId)) {
-          console.warn('⚠️ Duplicate sale detected, skipping:', saleId);
-          return null;
-        }
-        processedSaleIds.add(saleId);
-        
-        return Object.assign({ 
-          id: d.id, 
-          _synced: true, 
+      regularServerSales = snap.docs.map(function(d) {
+        return Object.assign({
+          id: d.id,
+          _synced: true,
           _type: 'regular',
           _serverId: d.id
-        }, data);
-      }).filter(function(s) { return s !== null; });
-      
-      var serverIds = new Set(serverSales.map(function(s) { return s.id || s._serverId; }));
-      var serverReceipts = new Set(serverSales.map(function(s) { return s.receiptNumber; }));
-      
-      var mergedOffline = offlineSales.filter(function(s) { 
-        if (s.id && serverIds.has(s.id)) return false;
-        if (s.receiptNumber && serverReceipts.has(s.receiptNumber)) return false;
-        return !s._synced; 
+        }, d.data());
       });
-      
-      var offlineIds = new Set();
-      var offlineReceipts = new Set();
-      var uniqueOffline = mergedOffline.filter(function(s) {
-        var id = s.id || s._localId || s.receiptNumber;
-        var receipt = s.receiptNumber;
-        if (offlineIds.has(id) || (receipt && offlineReceipts.has(receipt))) {
-          console.warn('⚠️ Duplicate offline sale removed:', receipt);
-          return false;
-        }
-        offlineIds.add(id);
-        if (receipt) offlineReceipts.add(receipt);
-        return true;
-      });
-      
-      allSales = serverSales.concat(uniqueOffline);
-      
-      var seenReceipts = new Set();
-      allSales = allSales.filter(function(s) {
-        var receipt = s.receiptNumber;
-        if (receipt && seenReceipts.has(receipt)) {
-          console.warn('⚠️ Duplicate receipt found, removing:', receipt);
-          return false;
-        }
-        if (receipt) seenReceipts.add(receipt);
-        return true;
-      });
-      
-      renderSales();
-      updateDebugPanel();
+      rebuildSalesFromSnapshots();
     }, function(error) {
       console.error('Sales snapshot error:', error);
-      renderSales();
+      rebuildSalesFromSnapshots();
     }));
-    
+
     var wsQuery = query(collection(db, 'wholesale_sales'), orderBy('createdAt', 'desc'));
     unsubscribes.push(onSnapshot(wsQuery, function(snap) {
-      var wsSales = snap.docs.map(function(d) { 
-        var data = d.data();
-        var saleId = d.id;
-        if (processedSaleIds.has(saleId)) return null;
-        processedSaleIds.add(saleId);
-        return Object.assign({ 
-          id: d.id, 
-          _synced: true, 
+      wholesaleServerSales = snap.docs.map(function(d) {
+        return Object.assign({
+          id: d.id,
+          _synced: true,
           _type: 'wholesale',
-          _serverId: d.id 
-        }, data); 
-      }).filter(function(s) { return s !== null; });
-      
-      var existingIds = new Set(allSales.map(function(s) { return s.id || s._serverId; }));
-      var existingReceipts = new Set(allSales.map(function(s) { return s.receiptNumber; }));
-      
-      wsSales.forEach(function(ws) {
-        if (existingIds.has(ws.id)) return;
-        if (ws.receiptNumber && existingReceipts.has(ws.receiptNumber)) return;
-        allSales.push(ws);
-        existingIds.add(ws.id);
-        if (ws.receiptNumber) existingReceipts.add(ws.receiptNumber);
+          _serverId: d.id
+        }, d.data());
       });
-      
-      renderSales();
-      updateDebugPanel();
+      rebuildSalesFromSnapshots();
+    }, function(error) {
+      console.error('Wholesale sales snapshot error:', error);
+      rebuildSalesFromSnapshots();
     }));
-    
+
     unsubscribes.push(onSnapshot(query(collection(db, 'returns'), orderBy('createdAt', 'desc')), function(snap) {
       allReturns = snap.docs.map(function(d) { return Object.assign({ id: d.id }, d.data()); });
       allReturns.forEach(function(r) {
@@ -2211,18 +2542,19 @@
       var isExchange = s.isExchange || s.exchangeType;
       var hasBorrowed = (s._borrowedItems && s._borrowedItems.length > 0) || (s.items && s.items.some(function(it) { return it.borrowed || it.fullyBorrowed; }));
       var rowClass = isReturned ? 'returned-row' : (isOffline ? 'pending-sync' : (isPartiallyReturned ? 'returned-partial' : (hasBorrowed ? 'borrow-row' : (isExchange ? 'exchange-row' : ''))));
+      var syncErrorTitle = s._syncError ? ' title="' + escapeHtml(s._syncError) + '"' : '';
       var statusBadge = isReturned ? '<span class="badge badge-danger">Returned</span>' : 
                         (isPartiallyReturned ? '<span class="badge badge-warning">Partial Return</span>' :
-                        (isOffline ? '<span class="badge badge-warning">Pending Sync</span>' : '<span class="badge badge-success">Completed</span>'));
+                        (isOffline ? '<span class="badge badge-warning"' + syncErrorTitle + '>Pending Sync</span>' : '<span class="badge badge-success">Completed</span>'));
       var typeBadge = isWholesale ? '<span class="badge badge-purple">Wholesale</span>' : 
                       (isExchange ? '<span class="badge" style="background:rgba(255,77,166,0.1);color:#ff4da6;">Exchange</span>' :
                       (s.isCompanySale ? '<span class="badge badge-info">Company</span>' : '<span class="badge badge-info">Regular</span>'));
       var newCustomerBadge = s._newCustomer ? ' <span class="badge badge-warning">New</span>' : (s.customerId ? ' <span class="badge" style="background:rgba(16,185,129,0.1);color:#10b981;">Existing</span>' : '');
-      var borrowBadge = hasBorrowed ? ' <span class="badge badge-borrow">📦 Borrowed</span>' : '';
+      var borrowBadge = hasBorrowed ? ' <span class="badge badge-borrow">📦 Inventory supplied</span>' : '';
       
       var saleIdentifier = (s.id || s._localId || '').replace(/'/g, "\\'");
       
-      tbody.innerHTML += '<tr class="' + rowClass + '"><td>' + formatTime(s.createdAt) + '</td><td><span class="badge badge-info">' + (s.receiptNumber || 'N/A') + '</span></td><td style="cursor:pointer;color:var(--primary);font-weight:600;">' + escapeHtml(s.customerName || 'Walk-in') + newCustomerBadge + borrowBadge + '</td><td>' + escapeHtml(s.customerPhone || '-') + '</td><td>' + (s.items ? s.items.length : 0) + ' items</td><td><strong>' + (isReturned ? '-' : '') + formatCurrency(safeNumber(s.totalAmount, 0)) + '</strong></td><td><span class="badge badge-success">' + escapeHtml(s.paymentMethod || 'cash') + '</span></td><td>' + typeBadge + '</td><td>' + statusBadge + '</td><td><div style="display:flex;gap:4px;"><button class="btn btn-sm btn-outline" onclick="viewReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-receipt"></i></button><button class="btn btn-sm btn-outline" onclick="printReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-print"></i></button>' + (hasBorrowed ? '<button class="btn btn-sm btn-outline" onclick="viewCompanyRecord(\'' + saleIdentifier + '\')" title="Company Record (Stock Sources)" style="color:var(--warning);border-color:var(--warning);"><i class="fas fa-building"></i></button>' : '') + (!isReturned && !isWholesale && !isExchange ? '<button class="btn btn-sm btn-warning" onclick="openReturnPage(\'' + saleIdentifier + '\')"><i class="fas fa-undo"></i></button>' : '') + '</div></td></tr>';
+      tbody.innerHTML += '<tr class="' + rowClass + '"><td>' + formatTime(s.createdAt) + '</td><td><span class="badge badge-info">' + (s.receiptNumber || 'N/A') + '</span></td><td style="cursor:pointer;color:var(--primary);font-weight:600;">' + escapeHtml(s.customerName || 'Walk-in') + newCustomerBadge + borrowBadge + '</td><td>' + escapeHtml(s.customerPhone || '-') + '</td><td>' + (s.items ? s.items.length : 0) + ' items</td><td><strong>' + (isReturned ? '-' : '') + formatCurrency(safeNumber(s.totalAmount, 0)) + '</strong></td><td><span class="badge badge-success">' + escapeHtml(s.paymentMethod || 'cash') + '</span></td><td>' + typeBadge + '</td><td>' + statusBadge + '</td><td><div style="display:flex;gap:4px;"><button class="btn btn-sm btn-outline" onclick="viewReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-receipt"></i></button><button class="btn btn-sm btn-outline" onclick="printReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-print"></i></button>' + (hasBorrowed ? '<button class="btn btn-sm btn-outline" onclick="viewCompanyRecord(\'' + saleIdentifier + '\')" title="Wholesale stock sources" style="color:var(--warning);border-color:var(--warning);"><i class="fas fa-building"></i></button>' : '') + (!isReturned && !isWholesale && !isExchange ? '<button class="btn btn-sm btn-warning" onclick="openReturnPage(\'' + saleIdentifier + '\')"><i class="fas fa-undo"></i></button>' : '') + '</div></td></tr>';
     });
     updateStats();
   }
@@ -2505,7 +2837,7 @@
           var itemOptions = allStockItems.map(function(si) {
             var selected = si.id === item.id ? ' selected' : '';
             var label = getItemTypeLabel(si.itemType || 'general');
-            return '<option value="' + si.id + '" data-name="' + escapeHtml(si.name||'') + '" data-price="' + (si.unitPrice||0) + '" data-halfprice="' + (si.halfPrice||0) + '" data-quarterprice="' + (si.quarterPrice||0) + '" data-packprice="' + (si.packPrice||0) + '" data-bundleprice="' + (si.bundlePrice||0) + '" data-packsize="' + (si.packSize||12) + '" data-bundlesize="' + (si.bundleSize||50) + '"' + selected + '>' + label + ' ' + escapeHtml(si.name||'') + ' - ' + formatCurrency(si.unitPrice||0) + '</option>';
+            return '<option value="' + si.id + '" data-name="' + escapeHtml(si.name||'') + '" data-price="' + (si.unitPrice||0) + '" data-halfprice="' + (si.halfPrice||0) + '" data-quarterprice="' + (si.quarterPrice||0) + '" data-packprice="' + (si.packPrice||0) + '" data-bundleprice="' + (si.bundlePrice||0) + '" data-yardprice="' + (si.pricePerYard||0) + '" data-yardstock="' + (si.yardQty||0) + '" data-packsize="' + (si.packSize||12) + '" data-bundlesize="' + (si.bundleSize||50) + '"' + selected + '>' + label + ' ' + escapeHtml(si.name||'') + ' - ' + formatCurrency(si.unitPrice||0) + '</option>';
           }).join('');
           
           var sizeOpts = getSizeOptions(allStockItems[0]).map(function(o) { return '<option value="' + o.value + '"' + (item.size === o.value ? ' selected' : '') + '>' + o.label + '</option>'; }).join('');
@@ -2742,7 +3074,7 @@
     var sizeEl = row.querySelector('.item-size'); if (!sizeEl) return;
     var opt = selectEl.options[selectEl.selectedIndex];
     if (!opt || !opt.value) { sizeEl.innerHTML = '<option value="1">1 (Unit)</option>'; window._validateRowStock(row); window._updateSaleSummary(); return; }
-    var itemData = { unitPrice: parseFloat(opt.getAttribute('data-price')) || 0, halfPrice: parseFloat(opt.getAttribute('data-halfprice')) || 0, quarterPrice: parseFloat(opt.getAttribute('data-quarterprice')) || 0, packPrice: parseFloat(opt.getAttribute('data-packprice')) || 0, bundlePrice: parseFloat(opt.getAttribute('data-bundleprice')) || 0, packSize: parseInt(opt.getAttribute('data-packsize')) || 12, bundleSize: parseInt(opt.getAttribute('data-bundlesize')) || 50 };
+    var itemData = { itemType: (allStockItems.find(function(x){return x.id===selectEl.value;}) || {}).itemType, pricePerYard: parseFloat(opt.getAttribute('data-yardprice')) || 0, unitPrice: parseFloat(opt.getAttribute('data-price')) || 0, halfPrice: parseFloat(opt.getAttribute('data-halfprice')) || 0, quarterPrice: parseFloat(opt.getAttribute('data-quarterprice')) || 0, packPrice: parseFloat(opt.getAttribute('data-packprice')) || 0, bundlePrice: parseFloat(opt.getAttribute('data-bundleprice')) || 0, packSize: parseInt(opt.getAttribute('data-packsize')) || 12, bundleSize: parseInt(opt.getAttribute('data-bundlesize')) || 50 };
     var options = getSizeOptions(itemData);
     sizeEl.innerHTML = options.map(function(o) { return '<option value="' + o.value + '">' + o.label + '</option>'; }).join('');
     window._validateRowStock(row);
@@ -2761,12 +3093,15 @@
     if (!opt || !opt.value) { if (warningEl) warningEl.textContent = ''; return true; }
     var size = sizeEl.value || '1';
     var qty = parseFloat(qtyEl.value) || 1;
-    var stockKey = size === '0.5' ? 'halfstock' : size === '0.25' ? 'quarterstock' : size === 'pack' ? 'packstock' : size === 'bundle' ? 'bundlestock' : 'stock';
+    var stockKey = size === '0.5' ? 'halfstock' : size === '0.25' ? 'quarterstock' : size === 'pack' ? 'packstock' : size === 'bundle' ? 'bundlestock' : size === 'yard' ? 'yardstock' : 'stock';
     var available = parseFloat(opt.getAttribute('data-' + stockKey)) || 0;
     var stockItem = allStockItems.find(function(si) { return si.id === select.value; });
     var deductQty = stockItem ? getDeductQuantity(stockItem, size, qty) : qty;
-    if (deductQty > available) { 
-      if (warningEl) warningEl.textContent = '⚠ Only ' + available + ' available'; 
+    // Pack stock is stored as complete packs; do not compare pack-equivalent
+    // units (qty * packSize) against the number of complete packs.
+    var requiredStockQty = size === 'pack' && stockItem && stockItem.itemType === 'pack_bundle' ? qty : deductQty;
+    if (requiredStockQty > available) { 
+      if (warningEl) warningEl.textContent = '⚠ Only ' + available + (size === 'pack' ? ' complete packs available' : ' available'); 
       return false; 
     } else if (available <= (stockItem ? stockItem.threshold || 10 : 10)) { 
       if (warningEl) warningEl.textContent = '⚠ Low stock (' + available + ')'; 
@@ -2798,6 +3133,7 @@
           else if (size === '0.25' && parseFloat(opt && opt.getAttribute('data-quarterprice')) > 0) price = parseFloat(opt.getAttribute('data-quarterprice'));
           else if (size === 'pack' && parseFloat(opt && opt.getAttribute('data-packprice')) > 0) price = parseFloat(opt.getAttribute('data-packprice'));
           else if (size === 'bundle' && parseFloat(opt && opt.getAttribute('data-bundleprice')) > 0) price = parseFloat(opt.getAttribute('data-bundleprice'));
+          else if (size === 'yard' && parseFloat(opt && opt.getAttribute('data-yardprice')) > 0) price = parseFloat(opt.getAttribute('data-yardprice'));
           if (price > 0 && qty > 0) { total += price * qty; count++; }
           if (!window._validateRowStock(row)) allValid = false;
         }
@@ -2895,6 +3231,7 @@
           else if (size === '0.25' && parseFloat(opt && opt.getAttribute('data-quarterprice')) > 0) price = parseFloat(opt.getAttribute('data-quarterprice'));
           else if (size === 'pack' && parseFloat(opt && opt.getAttribute('data-packprice')) > 0) price = parseFloat(opt.getAttribute('data-packprice'));
           else if (size === 'bundle' && parseFloat(opt && opt.getAttribute('data-bundleprice')) > 0) price = parseFloat(opt.getAttribute('data-bundleprice'));
+          else if (size === 'yard' && parseFloat(opt && opt.getAttribute('data-yardprice')) > 0) price = parseFloat(opt.getAttribute('data-yardprice'));
           items.push({ id: select.value, name: opt.dataset.name, quantity: qty, size: size, sizeLabel: sizeLabel, unitPrice: price });
           total += price * qty;
         }
@@ -3062,6 +3399,13 @@
 
         if (saleType === 'wholesale') {
           var storeItem = allStoreItems.find(function(si) { return si.id === item.id; });
+          var wholesaleInventoryItem = allStockItems.find(function(si) { return si.id === item.id || (si.name && item.name && si.name.toLowerCase() === item.name.toLowerCase()); });
+          if ((storeItem && storeItem.inventoryItemType === 'measured') || (wholesaleInventoryItem && wholesaleInventoryItem.itemType === 'measured')) {
+            showToast('Measurement stock must be sold through the Yard/Bundle sale workflow, not wholesale pieces.', 'error');
+            isProcessingSale = false;
+            if (customerPhone) unlockCustomerTransaction(customerPhone);
+            return null;
+          }
           var availableInStore = storeItem ? safeNumber(storeItem.unitQty, 0) : 0;
           var needed = item.pieces || item.quantity || 1;
           
@@ -3076,7 +3420,7 @@
             }
             
             if (invItem && safeNumber(invItem.unitQty, 0) >= needed) {
-              console.log('📦 Fully borrowing from inventory: ' + invItem.name + ' (' + needed + ' units)');
+              console.log('📦 Using Inventory stock for the full quantity: ' + invItem.name + ' (' + needed + ' units)');
               
               borrowedItems.push({
                 itemId: invItem.id,
@@ -3094,26 +3438,30 @@
                 data: { 
                   unitQty: safeNumber(invItem.unitQty, 0) - needed, 
                   updatedAt: serverTimestamp() 
-                } 
+                },
+                delta: { unitQty: -needed }
               });
               
               movements.push({ 
                 itemId: invItem.id, 
                 itemName: invItem.name, 
-                movementType: 'inventory_to_wholesale', 
-                change: { unit: -needed }, 
-                reference: 'Borrowed fully from inventory for Wholesale Receipt ' + receiptNumber + ' (No store stock available)', 
+                movementType: 'wholesale_inventory_supply', 
+                change: { unit: -needed },
+                beforeUnit: safeNumber(invItem.unitQty, 0), afterUnit: safeNumber(invItem.unitQty, 0) - needed, 
+                reference: 'Inventory stock supplied for Wholesale Receipt ' + receiptNumber + ' (No store stock available)', 
                 performedBy: currentUser ? currentUser.uid : 'unknown', 
                 performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
                 storeItemId: null,
                 storeItemName: null,
-                note: 'Fully borrowed ' + needed + ' units from inventory - item not available in store'
+                note: 'Inventory supplied ' + needed + ' units to complete wholesale sale; no Store stock was available.'
               });
               
               item.borrowed = true;
               item.borrowedQty = needed;
+              item.inventorySuppliedQty = needed;
               item.storeQty = 0;
               item.fullyBorrowed = true;
+              item.inventorySourceId = invItem.id;
               
               continue;
             } else {
@@ -3147,7 +3495,7 @@
             }
             
             if (stockItem && safeNumber(stockItem.unitQty, 0) >= fromInventory) {
-              console.log('📦 Borrowing from inventory: ' + stockItem.name + ' (' + fromInventory + ' units) to supplement store (' + fromStore + ' units)');
+              console.log('📦 Using Inventory stock: ' + stockItem.name + ' (' + fromInventory + ' units) to supplement store (' + fromStore + ' units)');
               
               borrowedItems.push({
                 itemId: stockItem.id,
@@ -3165,26 +3513,30 @@
                 data: { 
                   unitQty: safeNumber(stockItem.unitQty, 0) - fromInventory, 
                   updatedAt: serverTimestamp() 
-                } 
+                },
+                delta: { unitQty: -fromInventory }
               });
               
               movements.push({ 
                 itemId: stockItem.id, 
                 itemName: stockItem.name, 
-                movementType: 'inventory_to_store_sale', 
-                change: { unit: -fromInventory }, 
-                reference: 'Borrowed from inventory for Wholesale Receipt ' + receiptNumber + ' (Store: ' + storeItem.name + ' had ' + availableInStore + ', needed ' + needed + ')', 
+                movementType: 'wholesale_inventory_supply', 
+                change: { unit: -fromInventory },
+                beforeUnit: safeNumber(stockItem.unitQty, 0), afterUnit: safeNumber(stockItem.unitQty, 0) - fromInventory, 
+                reference: 'Inventory stock supplied for Wholesale Receipt ' + receiptNumber + ' (Store: ' + storeItem.name + ' had ' + availableInStore + ', needed ' + needed + ')', 
                 performedBy: currentUser ? currentUser.uid : 'unknown', 
                 performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
                 storeItemId: storeItem.id,
                 storeItemName: storeItem.name,
-                note: 'Borrowed ' + fromInventory + ' units from inventory to supplement store stock (' + availableInStore + ' available, needed ' + needed + ')'
+                note: 'Supplied ' + fromInventory + ' units from Inventory to complete the wholesale sale (' + availableInStore + ' available, needed ' + needed + ')'
               });
               
               item.borrowed = true;
               item.borrowedQty = fromInventory;
+              item.inventorySuppliedQty = fromInventory;
               item.storeQty = fromStore;
               item.fullyBorrowed = false;
+              item.inventorySourceId = stockItem.id;
             } else {
               showToast(
                 'Insufficient stock for ' + item.name + '. ' +
@@ -3206,14 +3558,16 @@
               data: { 
                 unitQty: availableInStore - fromStore, 
                 updatedAt: serverTimestamp() 
-              } 
+              },
+              delta: { unitQty: -fromStore }
             });
             
             movements.push({ 
               itemId: item.id, 
               itemName: item.name, 
               movementType: 'wholesale_sale', 
-              change: { unit: -fromStore }, 
+              change: { unit: -fromStore },
+              beforeUnit: availableInStore, afterUnit: availableInStore - fromStore, 
               reference: 'Wholesale Receipt ' + receiptNumber, 
               performedBy: currentUser ? currentUser.uid : 'unknown', 
               performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
@@ -3228,8 +3582,11 @@
           var qty = item.quantity || 1;
           var available = getAvailableStock(stockItem, size);
           var deductQty = getDeductQuantity(stockItem, size, qty);
-          if (deductQty > available) {
-            showToast('Insufficient stock for ' + item.name + ' (' + (item.sizeLabel || getSizeLabel(size)) + '). Available: ' + available + ', Need: ' + deductQty, 'error');
+          // Pack sales consume complete-pack count, while unit sales consume
+          // individual-equivalent stock and may open packs as needed.
+          var requiredStockQty = size === 'pack' && stockItem.itemType === 'pack_bundle' ? qty : deductQty;
+          if (requiredStockQty > available) {
+            showToast('Insufficient stock for ' + item.name + ' (' + (item.sizeLabel || getSizeLabel(size)) + '). Available: ' + available + (size === 'pack' ? ' complete packs' : '') + ', Need: ' + requiredStockQty, 'error');
             isProcessingSale = false;
             if (customerPhone) unlockCustomerTransaction(customerPhone);
             return null;
@@ -3243,19 +3600,57 @@
             updateData.quarterQty = safeNumber(stockItem.quarterQty, 0) - qty;
             change.quarter = -qty;
           } else if (size === 'pack') {
-            updateData.packQty = safeNumber(stockItem.packQty, 0) - qty;
-            updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
-            change.unit = -deductQty;
+            if (stockItem.itemType === 'pack_bundle') {
+              updateData.packQty = safeNumber(stockItem.packQty, 0) - qty;
+              updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
+              change.unit = -deductQty; change.pack = -qty; change.looseUnit = 0; change.packEquivalent = qty;
+            } else {
+              updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
+              updateData.packQty = safeNumber(stockItem.packQty, 0) - qty;
+              change.unit = -deductQty; change.packEquivalent = qty;
+            }
+          } else if (size === 'bundle' && stockItem.itemType === 'measured') {
+            updateData.bundleQty = safeNumber(stockItem.bundleQty, 0) - qty;
+            change.bundle = -qty;
+          } else if (size === 'yard' && stockItem.itemType === 'measured') {
+            updateData.yardQty = safeNumber(stockItem.yardQty, 0) - qty;
+            change.yard = -qty;
           } else if (size === 'bundle') {
             updateData.bundleQty = safeNumber(stockItem.bundleQty, 0) - qty;
             updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
             change.unit = -deductQty;
           } else {
-            updateData.unitQty = safeNumber(stockItem.unitQty, 0) - qty;
-            change.unit = -qty;
+            if (stockItem.itemType === 'pack_bundle') {
+              var packSizeForUnit = Math.max(1, parseInt(stockItem.packSize, 10) || 12);
+              var looseBefore = Math.max(0, safeNumber(stockItem.unitQty, 0) - safeNumber(stockItem.packQty, 0) * packSizeForUnit);
+              var packsToOpen = Math.max(0, Math.ceil(Math.max(0, qty - looseBefore) / packSizeForUnit));
+              if (packsToOpen > safeNumber(stockItem.packQty, 0)) {
+                showToast('Insufficient loose units and complete packs for ' + item.name, 'error');
+                isProcessingSale = false;
+                if (customerPhone) unlockCustomerTransaction(customerPhone);
+                return null;
+              }
+              updateData.packQty = safeNumber(stockItem.packQty, 0) - packsToOpen;
+              updateData.looseUnitQty = looseBefore + packsToOpen * packSizeForUnit - qty;
+              updateData.unitQty = safeNumber(stockItem.unitQty, 0) - qty;
+              change.unit = -qty; change.packOpened = packsToOpen; change.pack = -packsToOpen; change.looseUnit = packsToOpen * packSizeForUnit - qty;
+            } else {
+              updateData.unitQty = safeNumber(stockItem.unitQty, 0) - qty;
+              change.unit = -qty;
+            }
           }
-          stockUpdates.push({ collection: 'stock_items', id: item.id, data: updateData });
-          movements.push({ itemId: item.id, itemName: item.name, movementType: 'sale', change: change, reference: 'Receipt ' + receiptNumber, performedBy: currentUser ? currentUser.uid : 'unknown', performedByName: userData ? (userData.fullName || 'Staff') : 'Staff' });
+          var stockDelta = {};
+          Object.keys(updateData).forEach(function(field) {
+            if (field !== 'updatedAt' && typeof updateData[field] === 'number') {
+              stockDelta[field] = updateData[field] - safeNumber(stockItem[field], 0);
+            }
+          });
+          stockUpdates.push({ collection: 'stock_items', id: item.id, data: updateData, delta: stockDelta });
+          var beforePackForMovement = stockItem.itemType === 'pack_bundle' ? safeNumber(stockItem.packQty,0) : undefined;
+          var beforeLooseForMovement = stockItem.itemType === 'pack_bundle' ? Math.max(0, safeNumber(stockItem.unitQty,0) - beforePackForMovement * Math.max(1,parseInt(stockItem.packSize,10)||12)) : undefined;
+          var afterPackForMovement = stockItem.itemType === 'pack_bundle' ? safeNumber(updateData.packQty, beforePackForMovement) : undefined;
+          var afterLooseForMovement = stockItem.itemType === 'pack_bundle' ? safeNumber(updateData.looseUnitQty, beforeLooseForMovement) : undefined;
+          movements.push({ itemId: item.id, itemName: item.name, movementType: 'sale', change: change, beforeUnit: safeNumber(stockItem.unitQty,0), afterUnit: safeNumber(updateData.unitQty, safeNumber(stockItem.unitQty,0)), beforePack: beforePackForMovement, afterPack: afterPackForMovement, beforeLooseUnit: beforeLooseForMovement, afterLooseUnit: afterLooseForMovement, reference: 'Receipt ' + receiptNumber, performedBy: currentUser ? currentUser.uid : 'unknown', performedByName: userData ? (userData.fullName || 'Staff') : 'Staff' });
         }
       }
 
@@ -3267,14 +3662,24 @@
         isCompanySale: isCompanySale || false,
         items: items.map(function(it) {
           var sz = it.size || '1';
+          var soldStock = allStockItems.find(function(stock) { return stock.id === it.id; });
+          var salePackSize = soldStock ? Math.max(1, parseInt(soldStock.packSize,10) || 12) : 12;
+          var costPerSaleUnit = 0;
+          if (soldStock && soldStock.itemType === 'pack_bundle') {
+            if (sz === 'pack') costPerSaleUnit = safeNumber(soldStock.packCost, 0) || (safeNumber(soldStock.unitCost, 0) * salePackSize);
+            else costPerSaleUnit = safeNumber(soldStock.unitCost, 0);
+          }
           return { 
             id: it.id, name: it.name, quantity: it.quantity || it.pieces, pieces: it.pieces, 
             size: sz, sizeLabel: it.sizeLabel || getSizeLabel(sz), unitPrice: it.unitPrice, 
+            costSnapshot: soldStock && soldStock.itemType === 'pack_bundle' ? { itemType: 'pack_bundle', packSize: salePackSize, costPerSaleUnit: costPerSaleUnit, totalCost: costPerSaleUnit * safeNumber(it.quantity || it.pieces, 0), sourceLocation: 'inventory', valuationComplete: costPerSaleUnit > 0 } : null,
             isNonInventory: it.isNonInventory || false, 
             borrowed: it.borrowed || false, 
-            borrowedQty: it.borrowedQty || 0, 
+            borrowedQty: it.borrowedQty || 0,
+            inventorySuppliedQty: it.inventorySuppliedQty || it.borrowedQty || 0, 
             storeQty: it.storeQty || 0,
-            fullyBorrowed: it.fullyBorrowed || false
+            fullyBorrowed: it.fullyBorrowed || false,
+            inventorySourceId: it.inventorySourceId || ''
           };
         }),
         totalAmount: total, paymentMethod: paymentMethod,
@@ -3382,91 +3787,42 @@
   }
 
   async function saveSaleToFirestore(saleData, customerInfo) {
+    ensureSaleSyncIdentity(saleData);
+    saleData._syncState = 'pending';
+    saleData._synced = false;
+
+    // Persist the stable transaction identity before contacting Firestore. If the
+    // browser closes after commit but before acknowledgement, retry can find it.
+    persistOfflineQueueEntry(saleData);
     try {
-      const existingQuery = query(
-        collection(db, saleData._type === 'wholesale' ? 'wholesale_sales' : 'sales'),
-        where('receiptNumber', '==', saleData.receiptNumber)
-      );
-      const existingSnap = await getDocs(existingQuery);
-      
-      if (!existingSnap.empty) {
-        console.warn('⚠️ Sale with receipt #' + saleData.receiptNumber + ' already exists in Firestore');
-        const newReceipt = generateReceiptNumber(saleData._type === 'wholesale' ? 'WSL' : 'RCP') + 
-            '-' + Date.now().toString(36).slice(-4).toUpperCase();
-        saleData.receiptNumber = newReceipt;
-        console.log('🔄 Generated new receipt number: ' + newReceipt);
-      }
-      
-      var batch = writeBatch(db);
-      var customerId = saleData.customerId || '';
-      
-      if (customerInfo._isNew && customerInfo._customerData) {
-        var alreadyCreated = pendingCustomers.find(function(c) {
-          return c.phone === customerInfo._customerData.phone && c._synced && c._firestoreId;
+      var savedId = await persistSaleTransaction(saleData);
+      markSaleAsSynced(saleData, savedId);
+      try {
+        await logAudit('sale_saved_firestore', 'Sale ' + saleData.receiptNumber + ' saved to Firestore', {
+          receiptNumber: saleData.receiptNumber,
+          firestoreId: savedId,
+          customerId: saleData.customerId || '',
+          syncMethod: 'direct'
         });
-        if (alreadyCreated) {
-          customerId = alreadyCreated._firestoreId;
-        } else {
-          var custRef = doc(collection(db, 'customers'));
-          batch.set(custRef, Object.assign({}, customerInfo._customerData, { createdAt: serverTimestamp(), status: 'pending_approval' }));
-          customerId = custRef.id;
-          markCustomerSynced(customerInfo._customerData.phone, custRef.id);
-        }
+      } catch (auditError) {
+        console.warn('Sale saved, but the audit event could not be written:', auditError);
       }
-      
-      var collectionName = saleData._type === 'wholesale' ? 'wholesale_sales' : 'sales';
-      var saleRef = doc(collection(db, collectionName));
-      var cleanData = Object.assign({}, saleData);
-      delete cleanData._type; delete cleanData._stockUpdates; delete cleanData._movements; delete cleanData._localId;
-      delete cleanData._newCustomer; delete cleanData._customerData; delete cleanData._customerType; delete cleanData._borrowedItems;
-      delete cleanData._receiptGeneration; delete cleanData._duplicateFixed;
-      cleanData.customerId = customerId;
-      cleanData.createdAt = serverTimestamp();
-      batch.set(saleRef, cleanData);
-      
-      if (saleData._stockUpdates) {
-        for (var i = 0; i < saleData._stockUpdates.length; i++) {
-          var update = saleData._stockUpdates[i];
-          batch.update(doc(db, update.collection, update.id), update.data);
-        }
-      }
-      
-      if (saleData._movements) {
-        for (var j = 0; j < saleData._movements.length; j++) {
-          var mov = saleData._movements[j];
-          var movRef = doc(collection(db, 'stock_movements'));
-          batch.set(movRef, Object.assign({}, mov, { performedAt: serverTimestamp() }));
-        }
-      }
-      
-      if (customerId && !saleData.isCompanySale && saleData._type !== 'wholesale') {
-        batch.update(doc(db, 'customers', customerId), { 
-          totalSpent: increment(saleData.totalAmount), 
-          purchaseCount: increment(1), 
-          lastPurchase: serverTimestamp() 
-        });
-      }
-      
-      await batch.commit();
-      
-      await logAudit('sale_saved_firestore', 'Sale ' + saleData.receiptNumber + ' saved to Firestore', {
-        receiptNumber: saleData.receiptNumber,
-        firestoreId: saleRef.id,
-        customerId: customerId
-      });
-      
-      return saleRef.id;
+      return savedId;
     } catch (e) {
-      console.error('Firestore save failed:', e);
-      saleData.createdAt = new Date().toISOString();
+      console.error('Firestore save failed; sale retained for safe retry:', e);
+      saleData.createdAt = saleData.createdAt || new Date().toISOString();
       saleData._synced = false;
-      saveOfflineSale(saleData);
-      
-      await logAudit('sale_save_failed', 'Failed to save sale to Firestore: ' + e.message, {
-        receiptNumber: saleData.receiptNumber
-      });
-      
-      return null;
+      saleData._syncState = 'pending';
+      saleData._syncError = e && e.message ? e.message : String(e);
+      persistOfflineQueueEntry(saleData);
+      try {
+        await logAudit('sale_save_failed', 'Sale remains pending after Firestore save failure: ' + saleData._syncError, {
+          receiptNumber: saleData.receiptNumber,
+          localId: saleData._localId,
+          firestoreId: saleData._firestoreId
+        });
+      } catch (auditError) { console.warn('Could not record sale-save failure audit:', auditError); }
+      throw e;
     }
   }
 
@@ -3509,9 +3865,9 @@
         
         var sourceHtml = '';
         if (i.fullyBorrowed) {
-          sourceHtml = '<span style="color:#f59e0b;font-weight:700;">📦 Fully from Inventory<br><small>(' + (i.borrowedQty || qty) + ' pcs borrowed)</small></span>';
+          sourceHtml = '<span style="color:#f59e0b;font-weight:700;">📦 Fully from Inventory<br><small>(' + (i.inventorySuppliedQty || i.borrowedQty || qty) + ' pcs supplied)</small></span>';
         } else if (i.borrowed && i.borrowedQty > 0) {
-          sourceHtml = '<span style="color:#f59e0b;">📦 Partial Borrow<br><small>Store: ' + (i.storeQty || 0) + ' | Inventory: ' + (i.borrowedQty || 0) + '</small></span>';
+          sourceHtml = '<span style="color:#f59e0b;">📦 Mixed stock source<br><small>Store: ' + (i.storeQty || 0) + ' | Inventory: ' + (i.inventorySuppliedQty || i.borrowedQty || 0) + '</small></span>';
         } else if (isWholesale) {
           sourceHtml = '<span style="color:#10b981;">✅ Store Stock<br><small>(' + qty + ' pcs from store)</small></span>';
         } else {
@@ -3534,16 +3890,16 @@
     if (s._borrowedItems && s._borrowedItems.length > 0) {
       borrowSummaryHtml = '<div style="background:rgba(245,158,11,0.08);border:1px dashed var(--warning);border-radius:12px;padding:14px;margin:16px 0;">' +
         '<h4 style="color:var(--warning);margin-bottom:10px;display:flex;align-items:center;gap:8px;">' +
-          '<i class="fas fa-boxes"></i> Inventory Borrowing Details</h4>';
+          '<i class="fas fa-boxes"></i> Inventory Supply Details</h4>';
       
       s._borrowedItems.forEach(function(b) {
         if (b.fullyBorrowed) {
           borrowSummaryHtml += '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed rgba(0,0,0,0.06);">' +
-            '<span><strong>' + escapeHtml(b.itemName || 'Item') + '</strong> <span class="badge" style="background:rgba(245,158,11,0.15);color:#b45309;font-size:0.65rem;">Fully Borrowed</span></span>' +
+            '<span><strong>' + escapeHtml(b.itemName || 'Item') + '</strong> <span class="badge" style="background:rgba(245,158,11,0.15);color:#b45309;font-size:0.65rem;">Fully supplied from Inventory</span></span>' +
             '<span style="font-weight:700;color:var(--warning);">' + (b.quantity || 0) + ' pcs from inventory</span></div>';
         } else {
           borrowSummaryHtml += '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed rgba(0,0,0,0.06);">' +
-            '<span><strong>' + escapeHtml(b.itemName || 'Item') + '</strong> <span class="badge" style="background:rgba(245,158,11,0.1);color:var(--warning);font-size:0.65rem;">Partial Borrow</span></span>' +
+            '<span><strong>' + escapeHtml(b.itemName || 'Item') + '</strong> <span class="badge" style="background:rgba(245,158,11,0.1);color:var(--warning);font-size:0.65rem;">Store + Inventory supply</span></span>' +
             '<span style="font-weight:700;color:var(--warning);">' + (b.quantity || 0) + ' pcs from inventory</span></div>';
         }
       });
@@ -3632,9 +3988,9 @@
         
         var source = '';
         if (i.fullyBorrowed) {
-          source = '📦 Fully Borrowed (' + (i.borrowedQty || qty) + ' from inventory)';
+          source = '📦 Fully supplied from Inventory (' + (i.inventorySuppliedQty || i.borrowedQty || qty) + ' units)';
         } else if (i.borrowed && i.borrowedQty > 0) {
-          source = '📦 Partial: Store ' + (i.storeQty || 0) + ' | Inventory ' + (i.borrowedQty || 0);
+          source = '📦 Mixed source: Store ' + (i.storeQty || 0) + ' | Inventory ' + (i.borrowedQty || 0);
         } else if (isWholesale) {
           source = '✅ Store Stock (' + qty + ' pcs)';
         } else {
@@ -3653,7 +4009,7 @@
       s._borrowedItems.forEach(function(b) {
         borrowRows += '<div style="padding:3px 0;">' +
           '<strong>' + escapeHtml(b.itemName || 'Item') + '</strong>: ' + (b.quantity || 0) + ' pcs from inventory' +
-          (b.fullyBorrowed ? ' (Fully Borrowed)' : ' (Partial Borrow)') + '</div>';
+          (b.fullyBorrowed ? ' (Fully supplied from Inventory)' : ' (Store + Inventory supply)') + '</div>';
       });
     }
     
@@ -3676,7 +4032,7 @@
       companyInfo +
       '<table><tr><th>Item</th><th style="text-align:right;">Price</th><th style="text-align:right;">Total</th><th style="text-align:center;">Source</th></tr>' + itemsRows + '</table>' +
       '<div class="total">Total: ' + formatCurrency(safeNumber(s.totalAmount, 0)) + '</div>' +
-      (borrowRows ? '<div class="borrow-section"><h4>📦 INVENTORY BORROWING</h4>' + borrowRows + '</div>' : '') +
+      (borrowRows ? '<div class="borrow-section"><h4>📦 INVENTORY SUPPLY</h4>' + borrowRows + '</div>' : '') +
       '<div class="footer">Company record - ' + new Date().toLocaleString() + '</div>' +
       '</body></html>';
     
@@ -3961,6 +4317,7 @@
           else if (size === '0.25' && parseFloat(opt && opt.getAttribute('data-quarterprice')) > 0) price = parseFloat(opt.getAttribute('data-quarterprice'));
           else if (size === 'pack' && parseFloat(opt && opt.getAttribute('data-packprice')) > 0) price = parseFloat(opt.getAttribute('data-packprice'));
           else if (size === 'bundle' && parseFloat(opt && opt.getAttribute('data-bundleprice')) > 0) price = parseFloat(opt.getAttribute('data-bundleprice'));
+          else if (size === 'yard' && parseFloat(opt && opt.getAttribute('data-yardprice')) > 0) price = parseFloat(opt.getAttribute('data-yardprice'));
           if (price > 0 && qty > 0) { total += price * qty; count++; }
           if (!window._validateRowStock(row)) allValid = false;
         }
@@ -4057,6 +4414,7 @@
           else if (size === '0.25' && parseFloat(opt && opt.getAttribute('data-quarterprice')) > 0) price = parseFloat(opt.getAttribute('data-quarterprice'));
           else if (size === 'pack' && parseFloat(opt && opt.getAttribute('data-packprice')) > 0) price = parseFloat(opt.getAttribute('data-packprice'));
           else if (size === 'bundle' && parseFloat(opt && opt.getAttribute('data-bundleprice')) > 0) price = parseFloat(opt.getAttribute('data-bundleprice'));
+          else if (size === 'yard' && parseFloat(opt && opt.getAttribute('data-yardprice')) > 0) price = parseFloat(opt.getAttribute('data-yardprice'));
           items.push({ id: select.value, name: opt.dataset.name, quantity: qty, size: size, sizeLabel: sizeLabel, unitPrice: price });
           total += price * qty;
         }
@@ -4081,9 +4439,9 @@
     await loadCustomersAndStock();
     currentModalType = 'wholesale';
     
-    var availableItems = allStoreItems.filter(function(i) { return (i.unitQty||0) > 0; });
+    var availableItems = allStoreItems.filter(function(i) { return i.inventoryItemType !== 'measured' && (i.unitQty||0) > 0; });
     var borrowableItems = allStockItems.filter(function(si) {
-      return (si.unitQty || 0) > 0;
+      return si.itemType !== 'measured' && (si.unitQty || 0) > 0;
     });
     var hasBorrowable = borrowableItems.length > 0;
 
@@ -4094,7 +4452,7 @@
       var inStore = allStoreItems.some(function(store) { 
         return store.id === i.id || store.name === i.name; 
       });
-      var labelPrefix = inStore ? '📦 BORROW (Also in Store): ' : '📦 BORROW (Inventory Only): ';
+      var labelPrefix = inStore ? '📦 USE INVENTORY IF STORE IS SHORT: ' : '📦 INVENTORY ONLY: ';
       return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + 
              '" data-cost="' + (i.unitPrice||i.unitCost||0) + 
              '" data-avail="' + (i.unitQty||0) + 
@@ -4112,11 +4470,11 @@
         return '<div class="ws-item-row" style="display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap;">' +
           '<select class="form-control ws-select" style="flex:2;min-width:180px;"><option value="">-- Search item --</option>' + 
           storeOptions + 
-          (hasBorrowable ? '<optgroup label="📦 Borrow from Inventory">' + borrowOptions + '</optgroup>' : '') + 
+          (hasBorrowable ? '<optgroup label="📦 Inventory supply">' + borrowOptions + '</optgroup>' : '') + 
           '</select>' +
           '<input type="number" class="form-control ws-qty" value="' + (item.pieces || 0) + '" min="0" style="flex:0.8;min-width:70px;" placeholder="Pieces">' +
           '<input type="number" class="form-control ws-price" value="' + (item.unitPrice || 0) + '" placeholder="Price/pc ₦" step="0.01" style="flex:1;min-width:100px;">' +
-          '<span class="ws-borrow-indicator" style="display:' + (isBorrowed ? 'inline-flex' : 'none') + ';"><i class="fas fa-boxes"></i> Will borrow from inventory</span>' +
+          '<span class="ws-borrow-indicator" style="display:' + (isBorrowed ? 'inline-flex' : 'none') + ';"><i class="fas fa-boxes"></i> Will use Inventory stock if Store is short</span>' +
           '<button class="btn btn-sm btn-danger" onclick="this.closest(\'.ws-item-row\').remove();window._updateWSTotal();"><i class="fas fa-times"></i></button>' +
         '</div>';
       }).join('');
@@ -4124,11 +4482,11 @@
       itemsHtml = '<div class="ws-item-row" style="display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap;">' +
         '<select class="form-control ws-select" style="flex:2;min-width:180px;"><option value="">-- Search item --</option>' + 
         storeOptions + 
-        (hasBorrowable ? '<optgroup label="📦 Borrow from Inventory">' + borrowOptions + '</optgroup>' : '') + 
+        (hasBorrowable ? '<optgroup label="📦 Inventory supply">' + borrowOptions + '</optgroup>' : '') + 
         '</select>' +
         '<input type="number" class="form-control ws-qty" value="0" min="0" style="flex:0.8;min-width:70px;" placeholder="Pieces">' +
         '<input type="number" class="form-control ws-price" placeholder="Price/pc ₦" step="0.01" style="flex:1;min-width:100px;">' +
-        '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will borrow from inventory</span>' +
+        '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will use Inventory stock if Store is short</span>' +
         '<button class="btn btn-sm btn-danger" onclick="this.closest(\'.ws-item-row\').remove();window._updateWSTotal();"><i class="fas fa-times"></i></button>' +
       '</div>';
     }
@@ -4136,7 +4494,7 @@
     var modalContent = 
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">' +
         '<button class="btn btn-sm btn-outline" onclick="window._saveDraftFromModal()"><i class="fas fa-save"></i> Save Draft</button>' +
-        (hasBorrowable ? '<span class="borrow-badge"><i class="fas fa-boxes"></i> ' + borrowableItems.length + ' inventory items available to borrow</span>' : '') +
+        (hasBorrowable ? '<span class="borrow-badge"><i class="fas fa-boxes"></i> ' + borrowableItems.length + ' inventory items available in Inventory</span>' : '') +
         '<span style="margin-left:auto;font-size:0.7rem;color:var(--gray);">Draft: ' + escapeHtml(draft.label) + '</span>' +
       '</div>' +
       '<div class="customer-type-toggle"><button class="customer-type-btn' + (wholesaleCustomerType === 'existing' ? ' active' : '') + '" data-type="existing" onclick="window._switchWSType(\'existing\')"><i class="fas fa-users"></i> Existing</button><button class="customer-type-btn' + (wholesaleCustomerType === 'new' ? ' active' : '') + '" data-type="new" onclick="window._switchWSType(\'new\')"><i class="fas fa-user-plus"></i> New</button></div>' +
@@ -4180,7 +4538,7 @@
           
           if (opt && opt.getAttribute('data-borrow') === 'true') {
             borrowIndicator.show();
-            borrowIndicator.textContent = '📦 Will borrow from inventory';
+            borrowIndicator.textContent = '📦 Will use Inventory stock if Store is short';
             borrowIndicator.style.color = '#b45309';
             if (priceInput) priceInput.val(parseFloat(opt.getAttribute('data-cost')) || 0);
           } else {
@@ -4224,7 +4582,7 @@
             if (priceInput) priceInput.value = item.unitPrice || 0;
             if (borrowIndicator && item.borrowed) {
               borrowIndicator.style.display = 'inline-flex';
-              borrowIndicator.textContent = '📦 Will borrow from inventory';
+              borrowIndicator.textContent = '📦 Will use Inventory stock if Store is short';
             }
             window._updateWSTotal();
           }, 100);
@@ -4252,9 +4610,9 @@
     
     await loadCustomersAndStock();
     
-    var availableItems = allStoreItems.filter(function(i) { return (i.unitQty||0) > 0; });
+    var availableItems = allStoreItems.filter(function(i) { return i.inventoryItemType !== 'measured' && (i.unitQty||0) > 0; });
     var borrowableItems = allStockItems.filter(function(si) {
-      return (si.unitQty || 0) > 0;
+      return si.itemType !== 'measured' && (si.unitQty || 0) > 0;
     });
     var hasBorrowable = borrowableItems.length > 0;
 
@@ -4265,7 +4623,7 @@
       var inStore = allStoreItems.some(function(store) { 
         return store.id === i.id || store.name === i.name; 
       });
-      var labelPrefix = inStore ? '📦 BORROW (Also in Store): ' : '📦 BORROW (Inventory Only): ';
+      var labelPrefix = inStore ? '📦 USE INVENTORY IF STORE IS SHORT: ' : '📦 INVENTORY ONLY: ';
       return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + 
              '" data-cost="' + (i.unitPrice||i.unitCost||0) + 
              '" data-avail="' + (i.unitQty||0) + 
@@ -4279,7 +4637,7 @@
     var modalContent = 
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">' +
         '<button class="btn btn-sm btn-outline" onclick="window._saveDraftFromModal()"><i class="fas fa-save"></i> Save Draft</button>' +
-        (hasBorrowable ? '<span class="borrow-badge"><i class="fas fa-boxes"></i> ' + borrowableItems.length + ' inventory items available to borrow</span>' : '') +
+        (hasBorrowable ? '<span class="borrow-badge"><i class="fas fa-boxes"></i> ' + borrowableItems.length + ' inventory items available in Inventory</span>' : '') +
         '<span style="margin-left:auto;font-size:0.7rem;color:var(--gray);">Draft: ' + escapeHtml(draft.label) + '</span>' +
       '</div>' +
       '<div class="customer-type-toggle"><button class="customer-type-btn active" data-type="existing" onclick="window._switchWSType(\'existing\')"><i class="fas fa-users"></i> Existing</button><button class="customer-type-btn" data-type="new" onclick="window._switchWSType(\'new\')"><i class="fas fa-user-plus"></i> New</button></div>' +
@@ -4290,11 +4648,11 @@
         '<div class="ws-item-row" style="display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap;">' +
           '<select class="form-control ws-select" style="flex:2;min-width:180px;"><option value="">-- Search item --</option>' + 
           storeOptions + 
-          (hasBorrowable ? '<optgroup label="📦 Borrow from Inventory">' + borrowOptions + '</optgroup>' : '') + 
+          (hasBorrowable ? '<optgroup label="📦 Inventory supply">' + borrowOptions + '</optgroup>' : '') + 
           '</select>' +
           '<input type="number" class="form-control ws-qty" value="0" min="0" style="flex:0.8;min-width:70px;" placeholder="Pieces">' +
           '<input type="number" class="form-control ws-price" placeholder="Price/pc ₦" step="0.01" style="flex:1;min-width:100px;">' +
-          '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will borrow from inventory</span>' +
+          '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will use Inventory stock if Store is short</span>' +
           '<button class="btn btn-sm btn-danger" onclick="this.closest(\'.ws-item-row\').remove();window._updateWSTotal();"><i class="fas fa-times"></i></button>' +
         '</div>' +
       '</div>' +
@@ -4328,7 +4686,7 @@
         
         if (opt && opt.getAttribute('data-borrow') === 'true') {
           borrowIndicator.show();
-          borrowIndicator.textContent = '📦 Will borrow from inventory';
+          borrowIndicator.textContent = '📦 Will use Inventory stock if Store is short';
           borrowIndicator.style.color = '#b45309';
           if (priceInput) priceInput.val(parseFloat(opt.getAttribute('data-cost')) || 0);
         } else {
@@ -4357,9 +4715,9 @@
   };
 
   window._addWSItem = function() {
-    var availableItems = allStoreItems.filter(function(i) { return (i.unitQty||0) > 0; });
+    var availableItems = allStoreItems.filter(function(i) { return i.inventoryItemType !== 'measured' && (i.unitQty||0) > 0; });
     var borrowableItems = allStockItems.filter(function(si) {
-      return (si.unitQty || 0) > 0;
+      return si.itemType !== 'measured' && (si.unitQty || 0) > 0;
     });
     
     var storeOptions = availableItems.map(function(i) { return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + '" data-cost="' + (i.unitCost||0) + '" data-avail="' + (i.unitQty||0) + '">' + escapeHtml(i.name||'') + ' (' + (i.unitQty||0) + ' pcs avail)</option>'; }).join('');
@@ -4368,7 +4726,7 @@
       var inStore = allStoreItems.some(function(store) { 
         return store.id === i.id || store.name === i.name; 
       });
-      var labelPrefix = inStore ? '📦 BORROW (Also in Store): ' : '📦 BORROW (Inventory Only): ';
+      var labelPrefix = inStore ? '📦 USE INVENTORY IF STORE IS SHORT: ' : '📦 INVENTORY ONLY: ';
       return '<option value="' + i.id + '" data-name="' + escapeHtml(i.name||'') + 
              '" data-cost="' + (i.unitPrice||i.unitCost||0) + 
              '" data-avail="' + (i.unitQty||0) + 
@@ -4379,11 +4737,11 @@
     var div = document.createElement('div'); div.className = 'ws-item-row'; div.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;align-items:center;flex-wrap:wrap;';
     div.innerHTML = '<select class="form-control ws-select" style="flex:2;min-width:180px;"><option value="">-- Search item --</option>' + 
       storeOptions + 
-      (borrowableItems.length > 0 ? '<optgroup label="📦 Borrow from Inventory">' + borrowOptions + '</optgroup>' : '') + 
+      (borrowableItems.length > 0 ? '<optgroup label="📦 Inventory supply">' + borrowOptions + '</optgroup>' : '') + 
       '</select>' +
       '<input type="number" class="form-control ws-qty" value="0" min="0" style="flex:0.8;min-width:70px;" placeholder="Pieces">' +
       '<input type="number" class="form-control ws-price" placeholder="Price/pc ₦" step="0.01" style="flex:1;min-width:100px;">' +
-      '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will borrow from inventory</span>' +
+      '<span class="ws-borrow-indicator" style="display:none;"><i class="fas fa-boxes"></i> Will use Inventory stock if Store is short</span>' +
       '<button class="btn btn-sm btn-danger" onclick="this.closest(\'.ws-item-row\').remove();window._updateWSTotal();"><i class="fas fa-times"></i></button>';
     
     var wsItemsDiv = safeGetEl('wsItems');
@@ -4402,7 +4760,7 @@
       
       if (opt && opt.getAttribute('data-borrow') === 'true') {
         borrowIndicator.show();
-        borrowIndicator.textContent = '📦 Will borrow from inventory';
+        borrowIndicator.textContent = '📦 Will use Inventory stock if Store is short';
         borrowIndicator.style.color = '#b45309';
         if (priceInput) priceInput.val(parseFloat(opt.getAttribute('data-cost')) || 0);
       } else {
@@ -4436,7 +4794,7 @@
           var opt = sel.options[sel.selectedIndex];
           if (opt && opt.getAttribute('data-borrow') === 'true') {
             borrowIndicator.style.display = 'inline-flex';
-            borrowIndicator.textContent = '📦 Will borrow from inventory';
+            borrowIndicator.textContent = '📦 Will use Inventory stock if Store is short';
             borrowIndicator.style.color = '#b45309';
           } else {
             borrowIndicator.style.display = 'none';
@@ -4507,7 +4865,7 @@
         statusMsg.style.color = 'var(--warning)'; 
       }
       if (hasBorrow) { 
-        msg += ' | <span class="ws-borrow-indicator"><i class="fas fa-boxes"></i> Items will be borrowed from inventory</span>'; 
+        msg += ' | <span class="ws-borrow-indicator"><i class="fas fa-boxes"></i> Inventory will supply any Store stock shortage</span>'; 
       }
       statusMsg.innerHTML = msg;
     }
@@ -4583,6 +4941,11 @@
       
       var storeItem = allStoreItems.find(function(si) { return si.id === sel.value; });
       var invItem = allStockItems.find(function(si) { return si.id === sel.value || si.name === opt.getAttribute('data-name'); });
+      if ((storeItem && storeItem.inventoryItemType === 'measured') || (invItem && invItem.itemType === 'measured')) {
+        showToast('Measurement items cannot be processed as wholesale pieces. Use the regular sale workflow and select Yard or Bundle.', 'error');
+        hasError = true;
+        return;
+      }
       var storeAvail = storeItem ? safeNumber(storeItem.unitQty, 0) : 0;
       var invAvail = invItem ? safeNumber(invItem.unitQty, 0) : 0;
       var totalAvail = storeAvail + invAvail;
@@ -4644,21 +5007,25 @@
       var stockSnap = await getDocs(collection(db, 'stock_items'));
       allStockItems = stockSnap.docs.map(function(d) {
         var data = d.data();
-        var unitQty = safeNumber(data.unitQty || data.quantityAvailable, 0);
+        var unitQty = safeNumber(data.unitQty !== undefined ? data.unitQty : data.quantityAvailable, 0);
         var packSize = parseInt(data.packSize || 12);
         var bundleSize = parseInt(data.bundleSize || 50);
-        var packQty = safeNumber(data.packQty, 0) || Math.floor(unitQty / packSize);
-        var bundleQty = safeNumber(data.bundleQty, 0) || Math.floor(unitQty / bundleSize);
+        var packQty = data.itemType === 'pack_bundle' ? (data.packQty !== undefined ? safeNumber(data.packQty, 0) : Math.floor(unitQty / Math.max(1, packSize))) : (data.packQty !== undefined ? safeNumber(data.packQty, 0) : 0);
+        var derivedLooseUnits = Math.max(0, unitQty - packQty * Math.max(1, packSize));
+        // unitQty is the equivalent-unit control total; when older records have
+        // a stale looseUnitQty field, derive loose stock from packs + equivalent.
+        var looseUnitQty = data.itemType === 'pack_bundle' ? derivedLooseUnits : unitQty;
+        var bundleQty = data.bundleQty !== undefined ? safeNumber(data.bundleQty, 0) : (data.itemType === 'measured' && data.measuredSubType === 'bundle' ? unitQty : 0);
         return {
           id: d.id, name: data.name || '', category: data.category || '', itemType: data.itemType || 'general',
           unitQty: unitQty,
           unitPrice: safeNumber(data.unitPrice, 0),
           halfQty: safeNumber(data.halfQty, 0), halfPrice: safeNumber(data.halfPrice, 0),
           quarterQty: safeNumber(data.quarterQty, 0), quarterPrice: safeNumber(data.quarterPrice, 0),
-          packSize: packSize, packQty: packQty, packPrice: safeNumber(data.packPrice, 0),
+          packSize: packSize, packQty: packQty, looseUnitQty: looseUnitQty, packPrice: safeNumber(data.packPrice, 0), unitCost: safeNumber(data.unitCost, 0), packCost: safeNumber(data.packCost, 0),
           bundleSize: bundleSize, bundleQty: bundleQty, bundlePrice: safeNumber(data.bundlePrice, 0),
           measuredSubType: data.measuredSubType || 'yard',
-          yardQty: safeNumber(data.yardQty, 0), pricePerYard: safeNumber(data.pricePerYard, 0),
+          yardQty: data.yardQty !== undefined ? safeNumber(data.yardQty, 0) : (data.itemType === 'measured' && data.measuredSubType === 'yard' ? unitQty : 0), pricePerYard: safeNumber(data.pricePerYard, 0),
           threshold: safeNumber(data.threshold, 10)
         };
       });
@@ -4668,8 +5035,11 @@
         var data = d.data();
         return { 
           id: d.id, name: data.name || '', category: data.category || '', 
-          unitQty: safeNumber(data.unitQty, 0), unitCost: safeNumber(data.unitCost, 0), 
+          unitQty: safeNumber(data.unitQty, 0), unitCost: safeNumber(data.unitCost, 0),
           inventoryItemType: data.inventoryItemType || 'general',
+          yardQty: safeNumber(data.yardQty, 0), bundleQty: safeNumber(data.bundleQty, 0),
+          yardCost: safeNumber(data.yardCost, safeNumber(data.unitCost, 0)), bundleCost: safeNumber(data.bundleCost, 0),
+          measuredSubType: data.measuredSubType || null,
           linkedInventoryId: data.linkedInventoryId || null,
           linkedInventoryName: data.linkedInventoryName || null
         };
@@ -4796,5 +5166,6 @@
     cleanup();
   });
 </script>
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

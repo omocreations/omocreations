@@ -1,0 +1,13 @@
+// MERGE THIS MATCH BLOCK INTO THE EXISTING LIGHT TESTING FIRESTORE RULES.
+// Do not replace the existing ruleset. This allows active users to CREATE
+// immutable transaction records; only active admins can READ the central ledger.
+match /business_transactions/{transactionId} {
+  allow create: if request.auth != null
+    && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+
+  allow read: if request.auth != null
+    && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+    && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin'];
+
+  allow update, delete: if false;
+}

@@ -89,6 +89,7 @@
     @media (max-width: 1400px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
     @media (max-width: 768px) { .sidebar { transform: translateX(-100%); width: 280px !important; min-width: 280px !important; } .sidebar.mobile-open { transform: translateX(0); box-shadow: 10px 0 40px rgba(0,0,0,0.3); } .sidebar-header .close-sidebar { display: flex !important; } .menu-toggle { display: flex !important; } .main-content { margin-left: 0 !important; width: 100% !important; } .content-wrapper { padding: 16px 12px; } .top-bar { padding: 0 16px; } .page-title { font-size: 1.1rem; } .current-date { display: none; } .panel { padding: 16px 12px; border-radius: 18px; } .data-table { min-width: 700px; } .data-table th, .data-table td { padding: 10px 6px; font-size: 0.75rem; } .modal { padding: 20px; border-radius: 20px; } .form-row, .form-row-3 { grid-template-columns: 1fr; } }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -128,7 +129,7 @@
 
     <div class="tabs-container">
       <button class="tab active" data-main="requests"><i class="fas fa-clipboard-list"></i> Purchase Requests</button>
-      <button class="tab" data-main="store"><i class="fas fa-store"></i> Store Purchase</button>
+      <button class="tab" data-main="store"><i class="fas fa-store"></i> Record Purchase</button>
     </div>
 
     <div id="requestsSection">
@@ -156,15 +157,29 @@
 
     <div id="storeSection" style="display:none;">
       <div class="panel">
-        <div class="panel-header"><h3><i class="fas fa-truck-loading"></i> New Store Purchase (Bulk Stock)</h3></div>
-        <div class="form-group"><label>Supplier *</label><input type="text" class="form-control" id="storeSupplier" placeholder="e.g., ABC Wholesale Ltd."></div>
-        <div style="margin:15px 0;"><h4 style="margin-bottom:12px;font-size:0.9rem;">Items Purchased</h4><div id="storePurchaseItems"></div><button class="btn btn-outline btn-sm" onclick="addStoreItemRow()" style="margin-top:10px;"><i class="fas fa-plus"></i> Add Item</button></div>
-        <div style="background:var(--primary-soft);padding:16px;border-radius:16px;text-align:center;margin-top:16px;"><div style="font-size:0.7rem;color:var(--gray);text-transform:uppercase;letter-spacing:1px;">Total Cost</div><div style="font-size:1.8rem;font-weight:800;color:var(--primary);font-family:'Playfair Display',serif;" id="storeTotalDisplay">₦0</div></div>
-        <div style="display:flex;gap:10px;margin-top:16px;"><button class="btn btn-primary" onclick="submitStorePurchase()"><i class="fas fa-save"></i> Complete Store Purchase</button><button class="btn btn-outline" onclick="resetStoreForm()"><i class="fas fa-undo"></i> Reset</button></div>
+        <div class="panel-header"><h3><i class="fas fa-truck-loading"></i> Record a Purchase</h3></div>
+        <div class="form-row">
+          <div class="form-group"><label>Supplier *</label><input type="text" class="form-control" id="purchaseSupplier" placeholder="Supplier / vendor name"></div>
+          <div class="form-group"><label>Receive goods into *</label><select class="form-control" id="purchaseDestination"><option value="inventory">Inventory</option><option value="store">Store</option></select></div>
+        </div>
+        <div class="form-group"><label>Product selection *</label><select class="form-control" id="purchaseProductMode"><option value="existing">Select an existing product</option><option value="new">Register a new product</option></select></div>
+        <div id="purchaseExistingWrap" class="form-group"><label>Existing product *</label><select class="form-control" id="purchaseProductSelect"><option value="">Loading products…</option></select><small style="color:var(--gray);display:block;margin-top:5px;">The product category and quantity classification are inherited automatically.</small></div>
+        <div id="purchaseNewProductWrap" style="display:none;">
+          <div class="form-row">
+            <div class="form-group"><label>New product name *</label><input type="text" class="form-control" id="purchaseNewName" placeholder="Enter product name"></div>
+            <div class="form-group"><label>Category *</label><select class="form-control" id="purchaseNewCategory"></select></div>
+          </div>
+          <div class="form-group"><label>Product classification *</label><select class="form-control" id="purchaseNewType"><option value="general">General — ordinary units</option><option value="fashion">Fashion — full, half and quarter</option><option value="pack_bundle">Pack/Bundle — pack and bundle quantities</option><option value="measured">Measured — independent Yard and Bundle</option></select></div>
+        </div>
+        <div id="purchaseProductMeta" style="background:var(--primary-soft);padding:12px;border-radius:12px;margin:12px 0;font-size:.85rem;">Choose a product to load its quantity structure.</div>
+        <div id="purchaseQuantityFields"></div>
+        <div style="background:var(--primary-soft);padding:16px;border-radius:16px;text-align:center;margin-top:16px;"><div style="font-size:.7rem;color:var(--gray);text-transform:uppercase;letter-spacing:1px;">Total Purchase Cost</div><div style="font-size:1.8rem;font-weight:800;color:var(--primary);font-family:'Playfair Display',serif;" id="storeTotalDisplay">₦0</div></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;"><button class="btn btn-primary" id="completePurchaseBtn" onclick="submitStorePurchase()"><i class="fas fa-save"></i> Complete Purchase</button><button class="btn btn-outline" onclick="resetStoreForm()"><i class="fas fa-undo"></i> Reset</button></div>
+        <small style="display:block;color:var(--gray);margin-top:12px;">A completed purchase creates a purchase record, stock movement and linked accounting transaction. The original opening stock is never overwritten.</small>
       </div>
       <div class="panel">
-        <div class="panel-header"><h3><i class="fas fa-history"></i> Store Purchase History</h3></div>
-        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Items</th><th>Total Cost</th><th>Purchased By</th><th>Status</th></tr></thead><tbody id="storeHistoryTable"><tr><td colspan="6"><div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading...</p></div></td></tr></tbody></table></div>
+        <div class="panel-header"><h3><i class="fas fa-history"></i> Purchase History</h3></div>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Items</th><th>Total Cost</th><th>Received Into</th><th>Purchased By</th></tr></thead><tbody id="storeHistoryTable"><tr><td colspan="6"><div class="empty-state"><i class="fas fa-spinner fa-spin"></i><p>Loading...</p></div></td></tr></tbody></table></div>
       </div>
     </div>
 
@@ -177,9 +192,39 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, writeBatch, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, serverTimestamp, getDocs, writeBatch, setDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createAccountingTransactionId, accountingTransactionDocument, linkAccountingMovement, calculateWeightedAverageCost } from './accounting-core.js';
 
-  const firebaseConfig = { apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI", authDomain: "fashion-46e5d.firebaseapp.com", projectId: "fashion-46e5d", storageBucket: "fashion-46e5d.firebasestorage.app", messagingSenderId: "408062284317", appId: "1:408062284317:web:eb905bce68926c10a0ecf4" };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
   const app = initializeApp(firebaseConfig); const auth = getAuth(app); const db = getFirestore(app);
 
   let currentUser = null, userData = null, unsubscribes = [];
@@ -204,7 +249,52 @@
   window.closeSidebar = function() { document.getElementById('sidebar').classList.remove('mobile-open'); document.getElementById('sidebarOverlay').classList.remove('active'); document.body.style.overflow=''; };
   document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSidebar();});
 
-  function buildSidebar() {
+  function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
     const nav = document.getElementById('sidebarNav'); if (!nav) return;
     const dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
     let navHTML = `<div class="nav-section"><div class="nav-section-title">MAIN</div>
@@ -233,6 +323,17 @@
     nav.innerHTML = navHTML;
     document.getElementById('logoutBtn')?.addEventListener('click', async () => { try { await logAudit('logout'); } catch(e){} await signOut(auth); window.location.href = 'auth.html'; });
   }
+
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'purchases.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
 
   function showPinModal(title, action, onSuccess) {
     showModal(title, `<p style="text-align:center;margin-bottom:20px;">Enter your 4-digit PIN to ${action}</p><div class="pin-input-container"><input type="password" maxlength="1" class="pin-input" id="pin1"><input type="password" maxlength="1" class="pin-input" id="pin2"><input type="password" maxlength="1" class="pin-input" id="pin3"><input type="password" maxlength="1" class="pin-input" id="pin4"></div><button class="btn btn-primary" id="verifyPinBtn" style="width:100%;">Verify</button>`);
@@ -349,7 +450,15 @@
     const items = [];
     document.querySelectorAll('#itemsContainer .item-row').forEach(el => { const s=el.querySelector('.item-select'),q=el.querySelector('.item-qty'); if(s&&q&&s.value&&parseInt(q.value)>0){const opt=s.options[s.selectedIndex];items.push({id:s.value,name:opt.dataset.name,suggested:parseInt(q.value),quantity:parseInt(q.value),price:parseFloat(opt.dataset.price)||0,unitPrice:parseFloat(opt.dataset.price)||0});} });
     if(!items.length){showToast('Add at least one item','error');return;}
-    showPinModal(status==='draft'?'Save Draft':'Submit',status==='draft'?'save draft':'submit request',async()=>{try{await addDoc(collection(db,'purchase_requests'),{items,note:document.getElementById('reqNote')?.value||'',status,requestedBy:currentUser.uid,requestedByName:userData.fullName,createdAt:serverTimestamp()});showToast(status==='draft'?'Draft saved':'Submitted','success');hideModal();}catch(e){showToast('Failed','error');}});
+    showPinModal(status==='draft'?'Save Draft':'Submit',status==='draft'?'save draft':'submit request',async()=>{try{
+      const requestTransactionId = createAccountingTransactionId('PURCHASE-REQUEST');
+      const requestRef = doc(collection(db, 'purchase_requests'));
+      const requestBatch = writeBatch(db);
+      requestBatch.set(requestRef,{transactionId:requestTransactionId,items,note:document.getElementById('reqNote')?.value||'',status,requestedBy:currentUser.uid,requestedByName:userData.fullName,createdAt:serverTimestamp()});
+      requestBatch.set(doc(db,'business_transactions',requestTransactionId),accountingTransactionDocument({transactionId:requestTransactionId,transactionType:'purchase_request',status:status==='draft'?'draft':'requested',sourcePage:'purchases.html',sourceCollection:'purchase_requests',sourceDocumentId:requestRef.id,items:items.map(i=>({itemId:i.id||'',itemName:i.name||'',quantity:i.suggested||i.quantity||0})),performedBy:currentUser.uid,performedByName:userData.fullName||'Staff',note:'Purchase request; no stock or payment has been posted yet.',serverTimestamp}));
+      await requestBatch.commit();
+      showToast(status==='draft'?'Draft saved':'Submitted','success');hideModal();
+    }catch(e){console.error('Purchase request save failed:',e);showToast('Failed: '+e.message,'error');}});
   }
 
   window.saveAsDraft=()=>saveRequest('draft');window.submitNewRequest=()=>saveRequest('pending_approval');
@@ -362,6 +471,11 @@
     const r=allRequests.find(x=>x.id===id);if(!r)return;
     const receivedItems=r.items.map((item,idx)=>{const e=item.suggested||item.quantity||0,inputEl=document.getElementById(`rec-${idx}`),rec=inputEl?parseInt(inputEl.value)||0:e;return{...item,expected:e,received:rec};});
 
+    const receivedCount = receivedItems.filter(item => Number(item.received) > 0).length;
+    if (!receivedCount) { showToast('Enter at least one quantity received before completing this purchase.', 'error'); return; }
+    const receiptTransactionIds = [];
+    const receiptIncomingIds = [];
+    const purchaseReceiptBatch = writeBatch(db);
     for(const item of receivedItems){
       if(item.received<=0)continue;
 
@@ -383,12 +497,19 @@
         }catch(e){}
       }
 
-      await addDoc(collection(db,'incoming_inventory'),{
+      const receiptTransactionId = createAccountingTransactionId('PURCHASE-RECEIPT');
+      receiptTransactionIds.push(receiptTransactionId);
+      const incomingRef = doc(collection(db, 'incoming_inventory'));
+      receiptIncomingIds.push(incomingRef.id);
+      purchaseReceiptBatch.set(incomingRef,{
         // Identity
         storeItemId: null,                        // Purchases have no store side
         hasStoreSide: false,                      // Tells store.html: skip store deduction
         source: 'purchase_request',
         sourcePurchaseId: id,
+        parentTransactionId: r.transactionId || null,
+        sourcePurchaseId: id,
+        transactionId: receiptTransactionId,
 
         storeItemName: item.name,
         storeItemCategory: invCategory,
@@ -420,8 +541,9 @@
       });
     }
 
-    await updateDoc(doc(db,'purchase_requests',id),{status:'purchased',receivedItems,purchasedBy:currentUser.uid,purchasedByName:userData.fullName,purchasedAt:serverTimestamp()});
-    await logAudit('purchase_completed',`Purchase ${id} → Incoming Inventory`);
+    purchaseReceiptBatch.update(doc(db,'purchase_requests',id),{status:'purchased',receivedItems,receiptTransactionIds,receiptIncomingIds,purchasedBy:currentUser.uid,purchasedByName:userData.fullName,purchasedAt:serverTimestamp()});
+    await purchaseReceiptBatch.commit();
+    await logAudit('purchase_completed',`Purchase ${id} → Incoming Inventory`,{parentTransactionId:r.transactionId||'',receiptTransactionIds,receiptIncomingIds});
     showToast('Sent to Incoming Inventory! Open Store → Incoming to confirm each item.','success');
     hideModal();
 
@@ -439,100 +561,239 @@
 
   function renderStoreHistory() {
     const tbody=document.getElementById('storeHistoryTable');
-    let totalSpent=storePurchases.reduce((s,p)=>s+(p.totalCost||0),0);
-    document.getElementById('totalSpent').textContent=formatCurrency(totalSpent);
-    if(storePurchases.length===0){tbody.innerHTML='<tr><td colspan="6"><div class="empty-state"><i class="fas fa-receipt"></i><p>No store purchases yet</p></div></td></tr>';}else{tbody.innerHTML=storePurchases.map(p=>{const il=(p.items||[]).map(i=>`${i.name} (${i.unitQty||0}U/${i.halfQty||0}H/${i.quarterQty||0}Q)`).join(', ');return`<tr><td>${formatDate(p.date)}</td><td>${p.supplier||'-'}</td><td title="${il}">${(p.items||[]).length} items</td><td>${formatCurrency(p.totalCost)}</td><td>${p.purchasedBy||'-'}</td><td><span class="badge badge-success">${p.status||'completed'}</span></td></tr>`;}).join('');}
+    const totalSpent=storePurchases.reduce((sum,p)=>sum+(Number(p.totalCost)||0),0);
+    const totalEl=document.getElementById('totalSpent'); if(totalEl) totalEl.textContent=formatCurrency(totalSpent);
+    if(!storePurchases.length){tbody.innerHTML='<tr><td colspan="6"><div class="empty-state"><i class="fas fa-receipt"></i><p>No purchases yet</p></div></td></tr>';return;}
+    tbody.innerHTML=storePurchases.map(p=>{const il=(p.items||[]).map(i=>`${i.name||i.itemName||'Item'} (${Number(i.quantity||i.totalQty||i.unitQty||0)} qty)`).join(', ');return`<tr><td>${formatDate(p.date)}</td><td>${p.supplier||'-'}</td><td title="${il.replace(/"/g,'&quot;')}">${(p.items||[]).length} item(s)</td><td>${formatCurrency(p.totalCost)}</td><td><span class="badge badge-info">${p.destinationLocation==='inventory'?'Inventory':'Store'}</span></td><td>${p.purchasedBy||'-'}</td></tr>`;}).join('');
   }
 
-  window.addStoreItemRow = () => {
-    const container = document.getElementById('storePurchaseItems');
-    const idx = storeItemCount++;
-    const catOptions = getCategoryOptions();
-    const invTypes = ['general','fashion','pack_bundle','measured'];
-    const typeOptions = invTypes.map(t=>`<option value="${t}">${t.replace('_',' ')}</option>`).join('');
-    container.insertAdjacentHTML('beforeend', `
-      <div class="store-item-card" id="si${idx}">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <strong style="font-size:0.9rem;">Item #${idx+1}</strong>
-          <button class="btn btn-sm btn-danger" onclick="document.getElementById('si${idx}').remove();updateStoreTotal();"><i class="fas fa-times"></i></button>
-        </div>
-        <div class="form-row" style="margin-bottom:10px;">
-          <div class="form-group"><label>Item Name *</label><input type="text" class="form-control store-name" placeholder="e.g., Rhinestone Bulk"></div>
-          <div class="form-group"><label>Category</label>
-            <div style="display:flex;gap:6px;">
-              <select class="form-control store-cat" style="flex:1;">${catOptions}</select>
-              <button class="btn btn-outline btn-sm" onclick="addCategoryFromStore(this.previousElementSibling)" type="button" title="Add New Category"><i class="fas fa-plus"></i></button>
-            </div>
-          </div>
-        </div>
-        <div class="form-row" style="margin-bottom:10px;">
-          <div class="form-group"><label>Inventory Type *</label><select class="form-control store-invtype">${typeOptions}</select></div>
-          <div class="form-group"><label>Units per Bulk</label><input type="number" class="form-control store-upb" value="1" min="1"></div>
-        </div>
-        <div class="form-row-3" style="margin-bottom:10px;">
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Unit Qty (1)</label><input type="number" class="form-control store-uqty" value="0" min="0" onchange="updateStoreTotal()"></div>
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Half Qty (½)</label><input type="number" class="form-control store-hqty" value="0" min="0" onchange="updateStoreTotal()"></div>
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Quarter Qty (¼)</label><input type="number" class="form-control store-qqty" value="0" min="0" onchange="updateStoreTotal()"></div>
-        </div>
-        <div class="form-row-3">
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Unit Cost ₦</label><input type="number" class="form-control store-ucost" value="0" step="0.01" min="0" onchange="updateStoreTotal()"></div>
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Half Cost ₦</label><input type="number" class="form-control store-hcost" value="0" step="0.01" min="0" onchange="updateStoreTotal()"></div>
-          <div class="form-group"><label style="font-size:0.65rem;color:var(--gray);">Quarter Cost ₦</label><input type="number" class="form-control store-qcost" value="0" step="0.01" min="0" onchange="updateStoreTotal()"></div>
-        </div>
-      </div>`);
-    updateStoreTotal();
+  let purchaseProducts = [];
+  let activePurchaseProduct = null;
+  const purchaseTypeNames = { general:'General', fashion:'Fashion', pack_bundle:'Pack/Bundle', measured:'Measured' };
+  const purchaseZero = () => ({unit:0,half:0,quarter:0,pack:0,bundle:0,yard:0});
+  const purchaseEsc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  async function loadPurchaseProducts() {
+    try {
+      const [stockSnap,storeSnap] = await Promise.all([getDocs(query(collection(db,'stock_items'), orderBy('name'))),getDocs(query(collection(db,'store_items'), orderBy('name')))]);
+      purchaseProducts = stockSnap.docs.map(d => ({id:d.id,...d.data()}));
+      storeSnap.docs.forEach(d=>{const sd=d.data()||{};const linked=purchaseProducts.some(p=>p.id===sd.inventoryItemId || (String(p.name||'').trim().toLowerCase()===String(sd.name||'').trim().toLowerCase() && (p.itemType||'general')===(sd.inventoryItemType||'general')));if(!linked){purchaseProducts.push({id:null,storeId:d.id,name:sd.name||'',category:sd.category||'other',itemType:sd.inventoryItemType||'general',packSize:sd.packSize||sd.unitsPerBulk||12,bundleSize:sd.bundleSize||50,unitQty:sd.unitQty||0,halfQty:sd.halfQty||0,quarterQty:sd.quarterQty||0,yardQty:sd.yardQty||0,bundleQty:sd.bundleQty||0,isStoreOnly:true});}});
+      purchaseProducts.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+      const select = document.getElementById('purchaseProductSelect');
+      if (!purchaseProducts.length) select.innerHTML = '<option value="">No registered products — register a new product</option>';
+      else select.innerHTML = '<option value="">Choose a product…</option>' + purchaseProducts.map(p => `<option value="${purchaseEsc(p.id||('store:'+p.storeId))}">${purchaseEsc(p.name)} · ${purchaseEsc(p.category||'Uncategorised')} · ${purchaseTypeNames[p.itemType||'general']||'General'}${p.isStoreOnly?' · Store product':''}</option>`).join('');
+      const cat = document.getElementById('purchaseNewCategory');
+      cat.innerHTML = getCategoryOptions();
+      renderPurchaseFields();
+    } catch(e) {
+      console.error('Could not load purchase products:',e);
+      document.getElementById('purchaseProductSelect').innerHTML = '<option value="">Could not load products</option>';
+      showToast('Could not load products: '+e.message,'error');
+    }
+  }
+
+  function currentPurchaseProduct() {
+    const mode = document.getElementById('purchaseProductMode').value;
+    if (mode === 'new') return {id:null,name:document.getElementById('purchaseNewName').value.trim(),category:document.getElementById('purchaseNewCategory').value,itemType:document.getElementById('purchaseNewType').value,packSize:12,bundleSize:50,isNew:true};
+    const selected=document.getElementById('purchaseProductSelect').value;
+    return purchaseProducts.find(p=>p.id===selected || (!p.id && selected==='store:'+p.storeId)) || null;
+  }
+
+  function renderPurchaseFields() {
+    const mode = document.getElementById('purchaseProductMode').value;
+    document.getElementById('purchaseExistingWrap').style.display = mode==='existing'?'block':'none';
+    document.getElementById('purchaseNewProductWrap').style.display = mode==='new'?'block':'none';
+    const product = currentPurchaseProduct();
+    activePurchaseProduct = product;
+    const meta = document.getElementById('purchaseProductMeta');
+    const fields = document.getElementById('purchaseQuantityFields');
+    if (!product) { meta.textContent='Choose an existing product or register a new one to load the correct quantity fields.'; fields.innerHTML=''; updatePurchaseTotal(); return; }
+    const type = product.itemType || 'general';
+    const category = product.category || 'other';
+    meta.innerHTML = `<strong>${purchaseEsc(product.name||'New product')}</strong><br>Category: ${purchaseEsc(category)} · Classification: ${purchaseEsc(purchaseTypeNames[type]||'General')}${product.isNew?' · New product':''}`;
+    const q = (id,label,step=1) => `<div class="form-group"><label>${label}</label><input type="number" class="form-control purchase-qty" id="pq-${id}" min="0" step="${step}" value="0" oninput="updatePurchaseTotal()"></div>`;
+    const c = (id,label) => `<div class="form-group"><label>${label} cost (₦)</label><input type="number" class="form-control purchase-cost" id="pc-${id}" min="0" step="0.01" value="0" oninput="updatePurchaseTotal()"></div>`;
+    let qhtml='',chtml='';
+    if(type==='fashion') { qhtml=`<div class="form-row-3">${q('unit','Full / Unit quantity')}${q('half','Half quantity')}${q('quarter','Quarter quantity')}</div>`; chtml=`<div class="form-row-3">${c('unit','Full / Unit')}${c('half','Half')}${c('quarter','Quarter')}</div>`; }
+    else if(type==='pack_bundle') { const ps=Math.max(1,Number(product.packSize)||12), bs=Math.max(1,Number(product.bundleSize)||50); qhtml=`<div class="form-row-3">${q('unit','Loose individual items')}${q('pack',`Packs (${ps} items each)`)}${q('bundle',`Bundles (${bs} items each)`)}</div><small style="color:var(--gray);">Pack and Bundle quantities are recorded separately; conversion sizes come from the product record where available.</small>`; chtml=`<div class="form-row-3">${c('unit','Individual item')}${c('pack','Pack')}${c('bundle','Bundle')}</div>`; }
+    else if(type==='measured') { qhtml=`<div class="form-row">${q('yard','Yard quantity')}${q('bundle','Bundle quantity')}</div><small style="color:var(--gray);">Yard and Bundle are independent stock pools. No conversion is applied.</small>`; chtml=`<div class="form-row">${c('yard','Yard')}${c('bundle','Bundle')}</div>`; }
+    else { qhtml=q('unit','Unit quantity'); chtml=c('unit','Unit'); }
+    fields.innerHTML=`<h4 style="margin:14px 0 8px;">Quantity received</h4>${qhtml}<h4 style="margin:14px 0 8px;">Purchase cost</h4>${chtml}`;
+    updatePurchaseTotal();
+  }
+
+  window.updatePurchaseTotal = function() {
+    const product=activePurchaseProduct; if(!product){document.getElementById('storeTotalDisplay').textContent='₦0';return;}
+    const type=product.itemType||'general';
+    const keys=type==='fashion'?['unit','half','quarter']:type==='pack_bundle'?['unit','pack','bundle']:type==='measured'?['yard','bundle']:['unit'];
+    const total=keys.reduce((sum,k)=>sum+(Math.max(0,Number(document.getElementById('pq-'+k)?.value)||0)*Math.max(0,Number(document.getElementById('pc-'+k)?.value)||0)),0);
+    document.getElementById('storeTotalDisplay').textContent=formatCurrency(total);
   };
 
-  window.updateStoreTotal = () => { let total=0; document.querySelectorAll('.store-item-card').forEach(card=>{const uq=parseInt(card.querySelector('.store-uqty')?.value)||0,hq=parseInt(card.querySelector('.store-hqty')?.value)||0,qq=parseInt(card.querySelector('.store-qqty')?.value)||0,uc=parseFloat(card.querySelector('.store-ucost')?.value)||0,hc=parseFloat(card.querySelector('.store-hcost')?.value)||0,qc=parseFloat(card.querySelector('.store-qcost')?.value)||0;total+=(uq*uc)+(hq*hc)+(qq*qc);});document.getElementById('storeTotalDisplay').textContent=formatCurrency(total); };
+  window.resetStoreForm = function() {
+    document.getElementById('purchaseSupplier').value='';
+    document.getElementById('purchaseDestination').value='inventory';
+    document.getElementById('purchaseProductMode').value='existing';
+    document.getElementById('purchaseProductSelect').value='';
+    document.getElementById('purchaseNewName').value='';
+    document.getElementById('purchaseNewType').value='general';
+    renderPurchaseFields();
+  };
 
-  window.resetStoreForm = () => { document.getElementById('storeSupplier').value='';document.getElementById('storePurchaseItems').innerHTML='';document.getElementById('storeTotalDisplay').textContent='₦0';storeItemCount=0;addStoreItemRow(); };
+  function readPurchaseValues(product) {
+    const type=product.itemType||'general';
+    const keys=type==='fashion'?['unit','half','quarter']:type==='pack_bundle'?['unit','pack','bundle']:type==='measured'?['yard','bundle']:['unit'];
+    const quantities=purchaseZero(), costs=purchaseZero();
+    keys.forEach(k=>{quantities[k]=Math.max(0,Math.floor(Number(document.getElementById('pq-'+k)?.value)||0));costs[k]=Math.max(0,Number(document.getElementById('pc-'+k)?.value)||0);});
+    if(!keys.some(k=>quantities[k]>0)) throw new Error('Enter at least one quantity received.');
+    if(keys.some(k=>quantities[k]>0 && costs[k]<=0)) throw new Error('Enter a purchase cost greater than zero for every quantity entered.');
+    return {quantities,costs,keys};
+  }
 
-  window.submitStorePurchase = async () => {
-    const supplier = document.getElementById('storeSupplier')?.value?.trim();
-    if(!supplier){showToast('Enter supplier name','error');return;}
-    const items = [];
-    document.querySelectorAll('.store-item-card').forEach(card => {
-      const name = card.querySelector('.store-name')?.value?.trim();
-      if(!name) return;
-      const category = card.querySelector('.store-cat')?.value || 'other';
-      const invType = card.querySelector('.store-invtype')?.value || 'general';
-      const upb = parseInt(card.querySelector('.store-upb')?.value)||1;
-      const uq = parseInt(card.querySelector('.store-uqty')?.value)||0;
-      const hq = parseInt(card.querySelector('.store-hqty')?.value)||0;
-      const qq = parseInt(card.querySelector('.store-qqty')?.value)||0;
-      const uc = parseFloat(card.querySelector('.store-ucost')?.value)||0;
-      const hc = parseFloat(card.querySelector('.store-hcost')?.value)||0;
-      const qc = parseFloat(card.querySelector('.store-qcost')?.value)||0;
-      if(uq+hq+qq===0) return;
-      items.push({name,category,inventoryItemType:invType,unitsPerBulk:upb,unitQty:uq,halfQty:hq,quarterQty:qq,unitCost:uc,halfCost:hc,quarterCost:qc,totalQty:uq+hq+qq});
-    });
-    if(!items.length){showToast('Add at least one item with quantity','error');return;}
-    const totalCost = items.reduce((s,i)=>s+(i.unitQty*i.unitCost)+(i.halfQty*i.halfCost)+(i.quarterQty*i.quarterCost),0);
-
-    showPinModal('Confirm Store Purchase','complete store purchase',async()=>{
-      try {
-        await addDoc(collection(db,'store_purchases'),{supplier,items,totalCost,purchasedBy:userData?.fullName||'Staff',purchasedByUid:currentUser?.uid,date:serverTimestamp(),status:'completed'});
-        for(const item of items){
-          const eq = query(collection(db,'store_items'),where('name','==',item.name));
-          const es = await getDocs(eq);
-          const totalQty = item.unitQty + item.halfQty + item.quarterQty;
-          const threshold = 20;
-          const status = totalQty <= 0 ? 'out_of_stock' : totalQty <= threshold ? 'low' : 'available';
-          if(es.empty){
-            await addDoc(collection(db,'store_items'),{name:item.name,category:item.category,inventoryItemType:item.inventoryItemType||'general',unitsPerBulk:item.unitsPerBulk||1,unitQty:item.unitQty,halfQty:item.halfQty,quarterQty:item.quarterQty,unitCost:item.unitCost,halfCost:item.halfCost,quarterCost:item.quarterCost,threshold,status,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
-          } else {
-            const ed = es.docs[0]; const ex = ed.data();
-            const nus = (ex.unitQty||0)+item.unitQty, nhs = (ex.halfQty||0)+item.halfQty, nqs = (ex.quarterQty||0)+item.quarterQty;
-            const newTotal = nus+nhs+nqs;
-            await updateDoc(doc(db,'store_items',ed.id),{unitQty:nus,halfQty:nhs,quarterQty:nqs,unitCost:item.unitCost||ex.unitCost,halfCost:item.halfCost||ex.halfCost,quarterCost:item.quarterCost||ex.quarterCost,status:newTotal<=0?'out_of_stock':newTotal<=(ex.threshold||20)?'low':'available',updatedAt:serverTimestamp()});
-          }
+  window.submitStorePurchase = async function() {
+    const supplier=document.getElementById('purchaseSupplier').value.trim();
+    if(!supplier){showToast('Enter the supplier name.','error');return;}
+    const product=currentPurchaseProduct();
+    if(!product){showToast('Select an existing product or choose Register a new product.','error');return;}
+    if(!product.name?.trim()){showToast('Enter the new product name.','error');return;}
+    if(!product.category){showToast('Select a product category.','error');return;}
+    const destination=document.getElementById('purchaseDestination').value;
+    let values;
+    try { values=readPurchaseValues(product); } catch(e) { showToast(e.message,'error');return; }
+    const type=product.itemType||'general';
+    const packSize=Math.max(1,Number(product.packSize)||12), bundleSize=Math.max(1,Number(product.bundleSize)||50);
+    const q=values.quantities, cost=values.costs;
+    if(type==='pack_bundle' && destination==='store' && q.unit>0) { showToast('Store receives complete packs only. Enter zero loose units and enter the complete pack quantity.', 'error'); return; }
+    if(type==='pack_bundle' && q.bundle>0) { showToast('Pack/Unit products do not use Bundles. Enter complete Packs and loose Units only.', 'error'); return; }
+    const unitDelta=type==='measured'?0:(q.unit+(type==='pack_bundle'?q.pack*packSize+q.bundle*bundleSize:0));
+    const totalCost=values.keys.reduce((sum,k)=>sum+q[k]*cost[k],0);
+    const btn=document.getElementById('completePurchaseBtn'); btn.disabled=true;
+    try {
+      // Resolve the product and its Store-side record before opening the atomic transaction.
+      let stockRef;
+      if(product.id) stockRef=doc(db,'stock_items',product.id);
+      else {
+        if(product.isNew){
+          const duplicateSnap=await getDocs(collection(db,'stock_items'));
+          const duplicate=duplicateSnap.docs.find(d=>String(d.data().name||'').trim().toLowerCase()===product.name.trim().toLowerCase());
+          if(duplicate) throw new Error('A product with this name already exists. Select it from the existing-product list instead.');
         }
-        await logAudit('store_purchase',`Store: ${supplier} | ${items.map(i=>i.name).join(', ')} | ₦${totalCost}`);
-        showToast('Store purchase completed! Items added to store.','success');
-        resetStoreForm();
-      } catch(e) { console.error('Store purchase error:',e); showToast('Failed: '+e.message,'error'); }
-    });
+        stockRef=doc(collection(db,'stock_items'));
+      }
+      let storeRef=null;
+      if(destination==='store') {
+        if(product.storeId) storeRef=doc(db,'store_items',product.storeId);
+        else {
+          const storeMatches=await getDocs(query(collection(db,'store_items'),where('name','==',product.name)));
+          const linkedMatch=storeMatches.docs.find(d=>d.data().inventoryItemId===stockRef.id);
+          if(!linkedMatch && storeMatches.docs.length>1) throw new Error('More than one Store product has this name. Resolve the duplicate Store records before purchasing into Store.');
+          const match=linkedMatch||storeMatches.docs[0];
+          storeRef=match?doc(db,'store_items',match.id):doc(collection(db,'store_items'));
+        }
+      }
+      const transactionId=createAccountingTransactionId('PURCHASE');
+      const purchaseRef=doc(db,'store_purchases',transactionId);
+      const movementRef=doc(db,'stock_movements',transactionId+'_movement_000');
+      const businessRef=doc(db,'business_transactions',transactionId);
+      await runTransaction(db,async tx=>{
+        const stockSnap=await tx.get(stockRef);
+        if(product.id && !stockSnap.exists()) throw new Error('The selected product no longer exists. Refresh and try again.');
+        if(!product.id && stockSnap.exists()) throw new Error('Product registration conflict. Refresh and select the existing product.');
+        let storeSnap=null;
+        if(destination==='store') storeSnap=await tx.get(storeRef);
+        const oldStock=stockSnap.exists()?stockSnap.data():{};
+        const oldStore=storeSnap?.exists()?storeSnap.data():{};
+        const zero={unit:0,half:0,quarter:0,pack:0,bundle:0,yard:0};
+        const readPools=(d,loc)=>loc==='store'?{unit:Number(d.unitQty)||0,half:Number(d.halfQty)||0,quarter:Number(d.quarterQty)||0,pack:Number(d.packQty)||0,bundle:Number(d.bundleQty)||0,yard:Number(d.yardQty)||0}:{unit:Number(d.unitQty)||0,half:Number(d.halfQty)||0,quarter:Number(d.quarterQty)||0,pack:Number(d.packQty)||0,bundle:Number(d.bundleQty)||0,yard:Number(d.yardQty)||0};
+        const before=destination==='store'?(storeSnap?.exists()?readPools(oldStore,'store'):zero):stockSnap.exists()?readPools(oldStock,'inventory'):zero;
+        const after={...before};
+        if(type==='fashion'){after.unit+=q.unit;after.half+=q.half;after.quarter+=q.quarter;}
+        else if(type==='measured'){after.yard+=q.yard;after.bundle+=q.bundle;}
+        else if(type==='pack_bundle'){after.unit+=unitDelta;after.pack+=q.pack;after.bundle+=q.bundle;}
+        else after.unit+=q.unit;
+        const now=serverTimestamp();
+        if(!product.id){
+          const zeroOpening={unit:0,half:0,quarter:0,yard:0,bundle:0};
+          const base={name:product.name.trim(),category:product.category,itemType:type,measuredSubType:type==='measured'?'independent':null,storeItemId:destination==='store'?storeRef.id:(product.storeId||null),initialUnit:0,initialHalf:0,initialQuarter:0,initialYard:0,initialBundle:0,originalOpeningStock:zeroOpening,openingCorrectionDelta:{...zeroOpening},initialFrozenAt:now,initialFrozenBy:currentUser.uid,unitQty:0,halfQty:0,quarterQty:0,packQty:0,bundleQty:0,yardQty:0,unitPrice:0,halfPrice:0,quarterPrice:0,packSize:type==='pack_bundle'?packSize:0,packPrice:0,bundleSize:type==='pack_bundle'?bundleSize:0,bundlePrice:0,pricePerYard:0,threshold:10,thresholdUnit:10,thresholdHalf:10,thresholdQuarter:10,status:'available',createdAt:now,createdBy:currentUser.uid,createdByName:userData.fullName||'Staff',updatedAt:now,updatedBy:currentUser.uid};
+          var newStockBase=base;
+        }
+        if(destination==='inventory'){
+          const invTotal=type==='measured'?(after.yard+after.bundle):(type==='fashion'?(after.unit+after.half+after.quarter):after.unit);
+          const invThreshold=Number(oldStock.threshold)||10;
+          const updates={updatedAt:now,updatedBy:currentUser.uid,lastInventoryOperationId:transactionId,status:invTotal<=0?'out_of_stock':invTotal<=invThreshold?'low':'available',costMethod:'perpetual_weighted_average',costUpdatedAt:now,lastPurchaseTransactionId:transactionId,lastPurchaseCostPools:cost};
+          let costPoolsComplete=true;
+          const setAverage=(field,oldQty,oldCost,inQty,inCost)=>{if((Number(oldQty)||0)+(Number(inQty)||0)<=0)return;const avg=calculateWeightedAverageCost(oldQty,oldCost,inQty,inCost);if(avg!==null)updates[field]=avg;else costPoolsComplete=false;};
+          if(type==='fashion'){
+            updates.unitQty=after.unit;updates.halfQty=after.half;updates.quarterQty=after.quarter;
+            setAverage('unitCost',before.unit,oldStock.unitCost,q.unit,cost.unit);
+            setAverage('halfCost',before.half,oldStock.halfCost,q.half,cost.half);
+            setAverage('quarterCost',before.quarter,oldStock.quarterCost,q.quarter,cost.quarter);
+          } else if(type==='measured'){
+            updates.yardQty=after.yard;updates.bundleQty=after.bundle;updates.measuredSubType='independent';
+            setAverage('yardCost',before.yard,oldStock.yardCost,q.yard,cost.yard);
+            setAverage('bundleCost',before.bundle,oldStock.bundleCost,q.bundle,cost.bundle);
+          } else if(type==='pack_bundle'){
+            updates.unitQty=after.unit;updates.packQty=after.pack;updates.bundleQty=after.bundle;
+            const incomingUnitCost=unitDelta>0?totalCost/unitDelta:0;
+            setAverage('unitCost',before.unit,oldStock.unitCost,unitDelta,incomingUnitCost);
+            setAverage('packCost',before.pack,oldStock.packCost,q.pack,cost.pack);
+            setAverage('bundleCost',before.bundle,oldStock.bundleCost,q.bundle,cost.bundle);
+          } else {
+            updates.unitQty=after.unit;
+            setAverage('unitCost',before.unit,oldStock.unitCost,q.unit,cost.unit);
+          }
+          updates.costValuationStatus=costPoolsComplete?'valued':'needs_valuation';
+          if(stockSnap.exists()) tx.update(stockRef,updates); else tx.set(stockRef,{...newStockBase,...updates});
+        } else {
+          if(!product.id) tx.set(stockRef,newStockBase);
+          else tx.update(stockRef,{storeItemId:storeRef.id,updatedAt:now});
+          const storeTotal=type==='measured'?(after.yard+after.bundle):(type==='fashion'?(after.unit+after.half+after.quarter):after.unit);
+          const storeThreshold=Number(oldStore.threshold)||20;
+          const storeData={name:product.name.trim(),category:product.category,inventoryItemType:type,inventoryItemId:stockRef.id,unitsPerBulk:packSize,packSize,bundleSize,unitQty:after.unit,halfQty:after.half,quarterQty:after.quarter,packQty:after.pack,bundleQty:after.bundle,yardQty:after.yard,threshold:storeThreshold,status:storeTotal<=0?'out_of_stock':storeTotal<=storeThreshold?'low':'available',updatedAt:now,costMethod:'perpetual_weighted_average',costUpdatedAt:now,lastPurchaseTransactionId:transactionId,lastPurchaseCostPools:cost};
+          let storeCostPoolsComplete=true;
+          const setStoreAverage=(field,oldQty,oldCost,inQty,inCost)=>{if((Number(oldQty)||0)+(Number(inQty)||0)<=0)return;const avg=calculateWeightedAverageCost(oldQty,oldCost,inQty,inCost);if(avg!==null)storeData[field]=avg;else storeCostPoolsComplete=false;};
+          if(type==='fashion'){
+            setStoreAverage('unitCost',before.unit,oldStore.unitCost,q.unit,cost.unit);
+            setStoreAverage('halfCost',before.half,oldStore.halfCost,q.half,cost.half);
+            setStoreAverage('quarterCost',before.quarter,oldStore.quarterCost,q.quarter,cost.quarter);
+          } else if(type==='measured'){
+            setStoreAverage('yardCost',before.yard,oldStore.yardCost,q.yard,cost.yard);
+            setStoreAverage('bundleCost',before.bundle,oldStore.bundleCost,q.bundle,cost.bundle);
+          } else if(type==='pack_bundle'){
+            storeData.looseUnitQty=(Number(oldStore.looseUnitQty)||Math.max(0,before.unit-before.pack*packSize))+(destination==='store'?0:q.unit);
+            storeData.bundleQty=0;
+            const incomingUnitCost=unitDelta>0?totalCost/unitDelta:0;
+            setStoreAverage('unitCost',before.unit,oldStore.unitCost,unitDelta,incomingUnitCost);
+            setStoreAverage('packCost',before.pack,oldStore.packCost,q.pack,cost.pack);
+            setStoreAverage('bundleCost',before.bundle,oldStore.bundleCost,q.bundle,cost.bundle);
+          } else setStoreAverage('unitCost',before.unit,oldStore.unitCost,q.unit,cost.unit);
+          storeData.costValuationStatus=storeCostPoolsComplete?'valued':'needs_valuation';
+          if(storeSnap?.exists()) tx.update(storeRef,storeData); else tx.set(storeRef,{...storeData,createdAt:now,createdBy:currentUser.uid,createdByName:userData.fullName||'Staff'});
+        }
+        let change={};
+        if(type==='fashion') change={unit:q.unit,half:q.half,quarter:q.quarter};
+        else if(type==='measured') change={yard:q.yard,bundle:q.bundle};
+        else if(type==='pack_bundle') change={unit:unitDelta,pack:q.pack,bundle:q.bundle,looseUnit:q.unit,packSize,bundleSize};
+        else change={unit:q.unit};
+        const movement=linkAccountingMovement({itemId:destination==='store'?storeRef.id:stockRef.id,itemName:product.name.trim(),itemType:type,movementType:destination==='store'?'purchase_received_store':'purchase_received_inventory',change,beforeUnit:before.unit,afterUnit:after.unit,beforeHalf:before.half,afterHalf:after.half,beforeQuarter:before.quarter,afterQuarter:after.quarter,beforePack:before.pack,afterPack:after.pack,beforeBundle:before.bundle,afterBundle:after.bundle,beforeYard:before.yard,afterYard:after.yard,reference:'Purchase '+transactionId,reason:'supplier_purchase',performedBy:currentUser.uid,performedByName:userData.fullName||'Staff',note:'Purchase received directly into '+(destination==='store'?'Store':'Inventory')+'.'},transactionId,destination==='store'?'store_purchase':'purchase_receipt','supplier',destination);
+        tx.set(movementRef,{...movement,performedAt:now});
+        const itemRecord={itemId:stockRef.id,storeItemId:destination==='store'?storeRef.id:null,itemName:product.name.trim(),itemType:type,category:product.category,quantity:Object.values(q).reduce((a,b)=>a+b,0),quantities:q,costs:cost,totalCost};
+        tx.set(purchaseRef,{transactionId,supplier,items:[itemRecord],totalCost,destinationLocation:destination,purchasedBy:userData.fullName||'Staff',purchasedByUid:currentUser.uid,date:now,status:'completed',createdProduct:!!product.isNew,registeredInventoryRecord:!product.id});
+        tx.set(businessRef,accountingTransactionDocument({transactionId,transactionType:destination==='store'?'store_purchase':'purchase_receipt',status:'completed',sourcePage:'purchases.html',sourceCollection:'store_purchases',sourceDocumentId:purchaseRef.id,reference:supplier,amount:totalCost,expenseAmount:totalCost,items:[itemRecord],locations:[destination],performedBy:currentUser.uid,performedByName:userData.fullName||'Staff',note:'Supplier purchase received directly into '+(destination==='store'?'Store':'Inventory')+'.',serverTimestamp}));
+      });
+      await logAudit('purchase_completed',`${product.name} received into ${destination}: ${JSON.stringify(q)} | ₦${totalCost} | ${transactionId}`);
+      showToast(`Purchase completed. ${product.name} added to ${destination==='store'?'Store':'Inventory'}.`,'success');
+      resetStoreForm();
+      await loadPurchaseProducts();
+    } catch(e) { console.error('Unified purchase failed:',e); showToast('Purchase failed: '+e.message,'error'); }
+    finally { btn.disabled=false; }
   };
+
+  document.getElementById('purchaseProductMode').addEventListener('change',renderPurchaseFields);
+  document.getElementById('purchaseProductSelect').addEventListener('change',renderPurchaseFields);
+  document.getElementById('purchaseNewType').addEventListener('change',renderPurchaseFields);
+  document.getElementById('purchaseNewCategory').addEventListener('change',renderPurchaseFields);
+  document.getElementById('purchaseNewName').addEventListener('input',()=>{if(document.getElementById('purchaseProductMode').value==='new' && activePurchaseProduct){activePurchaseProduct.name=document.getElementById('purchaseNewName').value.trim();const meta=document.getElementById('purchaseProductMeta');if(meta)meta.innerHTML=`<strong>${purchaseEsc(activePurchaseProduct.name||'New product')}</strong><br>Category: ${purchaseEsc(activePurchaseProduct.category||'other')} · Classification: ${purchaseEsc(purchaseTypeNames[activePurchaseProduct.itemType]||'General')} · New product`;}});
 
   document.querySelectorAll('#requestsSection .tab').forEach(t=>t.addEventListener('click',function(){currentTab=this.dataset.tab;document.querySelectorAll('#requestsSection .tab').forEach(x=>x.classList.remove('active'));this.classList.add('active');document.querySelectorAll('#requestsSection .page-view').forEach(p=>p.classList.remove('active'));document.getElementById(currentTab+'Panel').classList.add('active');renderRequestTables();}));
   window.refreshData = () => showToast('Refreshed','success');
@@ -551,11 +812,13 @@
       await loadCategories();
       loadRequests();
       loadStorePurchases();
-      addStoreItemRow();
+      await loadPurchaseProducts();
       await logAudit('view_purchases','Viewed purchases');
     } catch(e) { console.error(e); showToast('Error','error'); }
   });
   window.addEventListener('beforeunload',cleanup);
 </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

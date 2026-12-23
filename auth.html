@@ -234,6 +234,21 @@
             color: #856404;
             display: block;
         }
+        .environment-badge {
+            display: block;
+            width: fit-content;
+            max-width: 100%;
+            margin: 0 auto 18px;
+            padding: 7px 12px;
+            border-radius: 999px;
+            background: #ecfdf5;
+            color: #047857;
+            border: 1px solid #a7f3d0;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: .07em;
+            text-align: center;
+        }
         .pending-box {
             text-align: center;
             padding: 20px;
@@ -252,6 +267,7 @@
             margin-bottom: 20px;
         }
     </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
     <div class="container">
@@ -288,6 +304,7 @@
         <div class="card">
             <h2>OMOCREATIONS</h2>
             <p class="subtitle">Enterprise Management</p>
+            <div class="environment-badge" id="environmentBadge">LIGHT TESTING MODE</div>
 
             <div id="mainView">
                 <div class="tabs">
@@ -386,14 +403,36 @@
         import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
         import { getFirestore, doc, setDoc, serverTimestamp, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-        const firebaseConfig = {
-            apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-            authDomain: "fashion-46e5d.firebaseapp.com",
-            projectId: "fashion-46e5d",
-            storageBucket: "fashion-46e5d.firebasestorage.app",
-            messagingSenderId: "408062284317",
-            appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-        };
+        const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
@@ -622,5 +661,7 @@
             }
         });
     </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

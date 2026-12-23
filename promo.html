@@ -228,6 +228,7 @@
     }
     @media (max-width:480px) { .stats-grid { grid-template-columns:1fr; } }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -322,15 +323,38 @@
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, collection, query, where, orderBy, onSnapshot, addDoc, updateDoc, deleteDoc, doc, getDocs, serverTimestamp, getDoc, writeBatch, enableIndexedDbPersistence, increment } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createAccountingTransactionId, accountingTransactionDocument, linkAccountingMovement } from './accounting-core.js';
 
-  const firebaseConfig = {
-    apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
-    authDomain: "fashion-46e5d.firebaseapp.com",
-    projectId: "fashion-46e5d",
-    storageBucket: "fashion-46e5d.firebasestorage.app",
-    messagingSenderId: "408062284317",
-    appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
-  };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -435,7 +459,52 @@
     document.body.style.overflow = '';
   };
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { hideModal(); closeSidebar(); } });
-  function buildSidebar() {
+  function buildAdminMasterSidebar(nav, activeFile) {
+  const sections = [
+    ['MAIN', [
+      ['admin-dashboard.html','Dashboard','fa-chart-pie'],
+      ['approvals.html','Approvals','fa-check-circle','navApprovalsBadge'],
+      ['announcements.html','Announcements','fa-bullhorn']
+    ]],
+    ['MANAGEMENT', [
+      ['staff-management.html','Staff','fa-users-cog','navStaffBadge'],
+      ['finance.html','Finance','fa-chart-line'],
+      ['accounting.html','Accounting Ledger','fa-receipt'],
+      ['audit.html','Audit','fa-history']
+    ]],
+    ['OPERATIONS', [
+      ['inventory.html','Inventory','fa-box'],
+      ['store.html','Store','fa-store'],
+      ['tools-machines.html','Tools & Machines','fa-tools'],
+      ['purchases.html','Purchases','fa-shopping-cart'],
+      ['sales.html','Sales','fa-cash-register'],
+      ['customers.html','Customers','fa-users'],
+      ['orders.html','Orders','fa-clipboard-list'],
+      ['tasks.html','Tasks','fa-tasks']
+    ]],
+    ['ADMIN TOOLS', [
+      ['make-admin.html','Make Admin','fa-user-shield'],
+      ['kiosk.html','Kiosk','fa-desktop'],
+      ['kiosk-settings.html','Kiosk Settings','fa-cog']
+    ]],
+    ['SHOP', [
+      ['shop.html','Shop','fa-store'],
+      ['catalog.html','Catalog','fa-book-open']
+    ]]
+  ];
+  nav.innerHTML = sections.map(([title, items]) =>
+    `<div class="nav-section"><div class="nav-section-title">${title}</div>` +
+    items.map(([file,label,icon,badge]) => `<button class="nav-item${activeFile === file ? ' active' : ''}" onclick="navigateTo('${file}')"><i class="fas ${icon}"></i><span>${label}</span>${badge ? `<span class="nav-badge" id="${badge}">0</span>` : ''}</button>`).join('') +
+    `</div>`
+  ).join('') + `<button class="nav-item logout" id="logoutBtn"><i class="fas fa-sign-out-alt"></i><span>Logout</span></button>`;
+  const logout = nav.querySelector('#logoutBtn');
+  if (logout) logout.addEventListener('click', async function() {
+    try { if (typeof logAudit === 'function') await logAudit('logout', 'User logged out'); } catch (e) {}
+    await signOut(auth); window.location.href = 'auth.html';
+  });
+}
+
+function buildSidebarOriginal() {
     var nav = safeGetEl('sidebarNav'); if (!nav) return;
     var dashboardLink = isAdmin() ? 'admin-dashboard.html' : 'attendant-dashboard.html';
     nav.innerHTML = '<div class="nav-section"><div class="nav-section-title">OVERVIEW</div>' +
@@ -462,6 +531,17 @@
     }
   }
 
+  function buildSidebar() {
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      const nav = document.getElementById('sidebarNav');
+      if (!nav) return;
+      buildAdminMasterSidebar(nav, 'promo.html');
+      return;
+    }
+    return buildSidebarOriginal();
+  }
+
+
   // Load stock data
   async function loadStockData() {
     try {
@@ -471,6 +551,7 @@
         return {
           id: d.id, name: data.name || '', category: data.category || '', itemType: data.itemType || 'general',
           unitQty: safeNumber(data.unitQty, 0),
+          unitCost: safeNumber(data.unitCost, 0), halfCost: safeNumber(data.halfCost, 0), quarterCost: safeNumber(data.quarterCost, 0), packCost: safeNumber(data.packCost, 0), bundleCost: safeNumber(data.bundleCost, 0), yardCost: safeNumber(data.yardCost, 0),
           unitPrice: safeNumber(data.unitPrice, 0),
           halfQty: safeNumber(data.halfQty, 0), halfPrice: safeNumber(data.halfPrice, 0),
           quarterQty: safeNumber(data.quarterQty, 0), quarterPrice: safeNumber(data.quarterPrice, 0),
@@ -1246,7 +1327,9 @@
   async function processPromoSaleTransaction(items, totalAmount, originalTotal, customerInfo, paymentInfo, promoData) {
     try {
       var receiptNumber = generateReceiptNumber(promoData.type === 'bulk' ? 'BLK' : 'PRM');
+      var transactionId = createAccountingTransactionId('PROMO');
       var stockUpdates = [], movements = [];
+      var promoCostAmount = 0, promoCostValuationComplete = true;
       // Validate and prepare stock updates
       for (var i = 0; i < items.length; i++) {
         var item = items[i];
@@ -1260,35 +1343,50 @@
         var qty = item.quantity || 1;
         var available = getAvailableStock(stockItem, size);
         var deductQty = getDeductQuantity(stockItem, size, qty);
+        var promoUnitCost = (size === '0.5' || size === '½' || size === 'half') ? safeNumber(stockItem.halfCost, 0)
+          : (size === '0.25' || size === '¼' || size === 'quarter') ? safeNumber(stockItem.quarterCost, 0)
+          : safeNumber(stockItem.unitCost, 0);
+        if (promoUnitCost <= 0) promoCostValuationComplete = false;
+        else promoCostAmount += ((size === '0.5' || size === '½' || size === 'half' || size === '0.25' || size === '¼' || size === 'quarter') ? qty : deductQty) * promoUnitCost;
         if (deductQty > available) {
           showToast('Insufficient stock for ' + item.name + ' (' + getSizeLabel(size) + '). Available: ' + available + ', Need: ' + deductQty, 'error');
           isProcessing = false; return;
         }
         var updateData = { updatedAt: serverTimestamp() };
         var change = {};
+        var beforeUnit = safeNumber(stockItem.unitQty, 0), afterUnit = beforeUnit;
+        var beforeHalf = safeNumber(stockItem.halfQty, 0), afterHalf = beforeHalf;
+        var beforeQuarter = safeNumber(stockItem.quarterQty, 0), afterQuarter = beforeQuarter;
+        var beforePack = safeNumber(stockItem.packQty, 0), afterPack = beforePack;
+        var beforeBundle = safeNumber(stockItem.bundleQty, 0), afterBundle = beforeBundle;
+        var beforeYard = safeNumber(stockItem.yardQty, 0), afterYard = beforeYard;
         if (size === '0.5' || size === '½' || size === 'half') {
-          updateData.halfQty = safeNumber(stockItem.halfQty, 0) - qty;
+          afterHalf = beforeHalf - qty; updateData.halfQty = afterHalf;
           change.half = -qty;
         } else if (size === '0.25' || size === '¼' || size === 'quarter') {
-          updateData.quarterQty = safeNumber(stockItem.quarterQty, 0) - qty;
+          afterQuarter = beforeQuarter - qty; updateData.quarterQty = afterQuarter;
           change.quarter = -qty;
         } else if (size === 'pack') {
-          updateData.packQty = safeNumber(stockItem.packQty, 0) - qty;
-          updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
-          change.unit = -deductQty;
+          afterPack = beforePack - qty; updateData.packQty = afterPack;
+          afterUnit = beforeUnit - deductQty; updateData.unitQty = afterUnit;
+          change.unit = -deductQty; change.pack = -qty;
         } else if (size === 'bundle') {
-          updateData.bundleQty = safeNumber(stockItem.bundleQty, 0) - qty;
-          updateData.unitQty = safeNumber(stockItem.unitQty, 0) - deductQty;
-          change.unit = -deductQty;
+          afterBundle = beforeBundle - qty; updateData.bundleQty = afterBundle;
+          afterUnit = beforeUnit - deductQty; updateData.unitQty = afterUnit;
+          change.unit = -deductQty; change.bundle = -qty;
         } else {
-          updateData.unitQty = safeNumber(stockItem.unitQty, 0) - qty;
+          afterUnit = beforeUnit - qty; updateData.unitQty = afterUnit;
           change.unit = -qty;
         }
         stockUpdates.push({ collection: 'stock_items', id: item.id, data: updateData });
         movements.push({
           itemId: item.id, itemName: item.name,
           movementType: promoData.type === 'bulk' ? 'bulk_sale' : 'promo_sale',
-          change: change, reference: 'Receipt ' + receiptNumber,
+          change: change, beforeUnit: beforeUnit, afterUnit: afterUnit,
+          beforeHalf: beforeHalf, afterHalf: afterHalf, beforeQuarter: beforeQuarter, afterQuarter: afterQuarter,
+          beforePack: beforePack, afterPack: afterPack, beforeBundle: beforeBundle, afterBundle: afterBundle,
+          beforeYard: beforeYard, afterYard: afterYard,
+          reference: 'Receipt ' + receiptNumber,
           performedBy: currentUser ? currentUser.uid : 'unknown',
           performedByName: userData ? (userData.fullName || 'Staff') : 'Staff',
           promoName: promoData.name, promoType: promoData.type
@@ -1297,6 +1395,7 @@
       // Build sale object
       var saleData = {
         receiptNumber: receiptNumber,
+        transactionId: transactionId, transactionType: 'promo_sale', revenueEligible: true, costAmount: promoCostValuationComplete ? Math.round(promoCostAmount*100)/100 : 0, costValuationComplete: promoCostValuationComplete,
         customerId: customerInfo.customerId || '',
         customerName: customerInfo.customerName || 'Walk-in',
         customerPhone: customerInfo.customerPhone || '',
@@ -1360,12 +1459,18 @@
         batch.set(custRef, Object.assign({}, customerInfo.customerData, { createdAt: serverTimestamp(), status: 'pending_approval' }));
         customerId = custRef.id;
       }
-      var saleRef = doc(collection(db, 'promo_sales'));
+      var saleRef = doc(db, 'promo_sales', saleData.transactionId || createAccountingTransactionId('PROMO'));
+      var alreadySavedPromo = await getDoc(saleRef);
+      if (alreadySavedPromo.exists()) return saleRef.id;
       var cleanData = Object.assign({}, saleData);
       delete cleanData._stockUpdates; delete cleanData._movements; delete cleanData._newCustomer; delete cleanData._customerData;
       cleanData.customerId = customerId;
+      cleanData.transactionId = saleData.transactionId || saleRef.id;
+      cleanData.transactionType = 'promo_sale'; cleanData.revenueEligible = true;
       cleanData.createdAt = serverTimestamp();
       batch.set(saleRef, cleanData);
+      var promoAccountingRef = doc(db, 'business_transactions', cleanData.transactionId);
+      batch.set(promoAccountingRef, accountingTransactionDocument({ transactionId: cleanData.transactionId, transactionType: 'promo_sale', status: 'completed', sourcePage: 'promo.html', sourceCollection: 'promo_sales', sourceDocumentId: saleRef.id, reference: saleData.receiptNumber, amount: saleData.totalAmount, revenueAmount: saleData.totalAmount, paymentMethod: saleData.paymentMethod, costAmount: saleData.costAmount || 0, costValuationComplete: saleData.costValuationComplete === true, costByLocation: {inventory: saleData.costAmount || 0, store: 0}, items: (saleData.items || []).map(function(it){ return { itemId: it.id || '', itemName: it.name || '', quantity: safeNumber(it.quantity, 0), size: it.size || '1', unitPrice: safeNumber(it.unitPrice, 0) }; }), locations: ['inventory'], performedBy: currentUser ? currentUser.uid : '', performedByName: userData ? (userData.fullName || 'Staff') : 'Staff', note: 'Promotional sale.', serverTimestamp: serverTimestamp }));
       // Stock updates
       if (saleData._stockUpdates) {
         for (var i = 0; i < saleData._stockUpdates.length; i++) {
@@ -1377,8 +1482,8 @@
       if (saleData._movements) {
         for (var j = 0; j < saleData._movements.length; j++) {
           var mov = saleData._movements[j];
-          var movRef = doc(collection(db, 'stock_movements'));
-          batch.set(movRef, Object.assign({}, mov, { performedAt: serverTimestamp() }));
+          var movRef = doc(db, 'stock_movements', cleanData.transactionId + '_movement_' + String(j).padStart(3, '0'));
+          batch.set(movRef, Object.assign({}, linkAccountingMovement(mov, cleanData.transactionId, 'promo_sale', 'inventory', 'customer'), { performedAt: serverTimestamp() }));
         }
       }
       // Update customer stats
@@ -2115,5 +2220,6 @@
   // small debug panel (optional)
   function updateDebugPanel() {}
 </script>
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>

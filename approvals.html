@@ -195,6 +195,7 @@
       .tab { padding: 10px 12px; font-size: 0.75rem; }
     }
   </style>
+  <link rel="stylesheet" href="omo-global-theme.css">
 </head>
 <body>
 
@@ -286,8 +287,38 @@
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
   import { getFirestore, doc, getDoc, collection, query, where, onSnapshot, updateDoc, serverTimestamp, addDoc, getDocs, deleteDoc, writeBatch, increment } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { createAccountingTransactionId, accountingTransactionDocument, linkAccountingMovement, calculateWeightedAverageCost } from './accounting-core.js';
 
-  const firebaseConfig = { apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI", authDomain: "fashion-46e5d.firebaseapp.com", projectId: "fashion-46e5d", storageBucket: "fashion-46e5d.firebasestorage.app", messagingSenderId: "408062284317", appId: "1:408062284317:web:eb905bce68926c10a0ecf4" };
+  const OMO_PRODUCTION_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA_JPUfHVotadGfntwk8qQXFp64pvDfTRI",
+  authDomain: "fashion-46e5d.firebaseapp.com",
+  projectId: "fashion-46e5d",
+  storageBucket: "fashion-46e5d.firebasestorage.app",
+  messagingSenderId: "408062284317",
+  appId: "1:408062284317:web:eb905bce68926c10a0ecf4"
+};
+  const OMO_LIGHT_TEST_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyD6VyO7C_cemrLvgPMnagncGql7KLaX91M",
+  authDomain: "livetesting-e8938.firebaseapp.com",
+  projectId: "livetesting-e8938",
+  storageBucket: "livetesting-e8938.firebasestorage.app",
+  messagingSenderId: "644473293859",
+  appId: "1:644473293859:web:24aeffedc431bf5ee17596",
+  measurementId: "G-H57DNKHXZQ"
+};
+  const OMO_USE_LIGHT_TESTING = (() => {
+    try {
+      const saved = localStorage.getItem('omo_environment');
+      const localHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      return saved === 'light-test' || (localHost && saved !== 'production');
+    } catch (_) {
+      return ['localhost', '127.0.0.1'].includes(location.hostname);
+    }
+  })();
+  if (OMO_USE_LIGHT_TESTING) {
+    try { localStorage.setItem('omo_environment', 'light-test'); } catch (_) {}
+  }
+  const firebaseConfig = OMO_USE_LIGHT_TESTING ? OMO_LIGHT_TEST_FIREBASE_CONFIG : OMO_PRODUCTION_FIREBASE_CONFIG;
   const app = initializeApp(firebaseConfig); 
   const auth = getAuth(app); 
   const db = getFirestore(app);
@@ -511,6 +542,7 @@
           if (inc.allocation.quarter) allocParts.push('¼: ' + inc.allocation.quarter);
           if (inc.allocation.pack) allocParts.push('Pack: ' + inc.allocation.pack);
           if (inc.allocation.bundle) allocParts.push('Bundle: ' + inc.allocation.bundle);
+          if (inc.allocation.yard) allocParts.push('Yard: ' + inc.allocation.yard);
         }
         let allocDisplay = allocParts.length ? allocParts.join(', ') : '—';
         
@@ -530,7 +562,7 @@
         
         tbody.innerHTML += `<tr>
           <td><strong>${inc.storeItemName||'-'}</strong></td>
-          <td><strong>${inc.totalPieces||0}</strong> units</td>
+          <td>${inc.inventoryItemType === 'measured' ? '<strong>Yard: ' + ((inc.allocation && inc.allocation.yard) || 0) + '</strong> · <strong>Bundle: ' + ((inc.allocation && inc.allocation.bundle) || 0) + '</strong>' : '<strong>' + (inc.totalPieces||0) + '</strong> units'}</td>
           <td>${targetDisplay} ${inc.targetInventoryId ? '<span class="badge badge-info">Existing</span>' : '<span class="badge badge-purple">New</span>'}</td>
           <td><span class="badge badge-info">${typeLabel}</span></td>
           <td style="font-size:0.75rem;">${allocDisplay}</td>
@@ -551,114 +583,235 @@
       const incSnap = await getDoc(doc(db, 'incoming_inventory', incomingId));
       if (!incSnap.exists()) { showToast('Request not found', 'error'); return; }
       const inc = incSnap.data();
-      
+      const itemType = inc.inventoryItemType || 'general';
+      const isMeasured = itemType === 'measured';
+      const allocation = Object.assign({ unit: 0, half: 0, quarter: 0, pack: 0, bundle: 0, yard: 0 }, inc.allocation || {});
+      const prices = inc.prices || {};
+      if (isMeasured && allocation.yard + allocation.bundle <= 0) {
+        showToast('This measured transfer has no Yard or Bundle quantity. Return to Store Incoming and enter the physical counts first.', 'error');
+        return;
+      }
+
       const batch = writeBatch(db);
-      
-      // 1. Deduct from store
-      batch.update(doc(db, 'store_items', inc.storeItemId), { 
-        unitQty: increment(-(inc.totalPieces || 0)), 
-        updatedAt: serverTimestamp() 
-      });
-      
-      // 2. Delete incoming document
-      batch.delete(doc(db, 'incoming_inventory', incomingId));
-      
-      // 3. Create or update inventory item
-      let inventoryItemId;
-      
+      const hasStoreSide = inc.hasStoreSide !== false && !!inc.storeItemId;
+      const approvalTransactionId = inc.transactionId || createAccountingTransactionId(hasStoreSide ? 'TRANSFER' : 'RECEIPT');
+      let storeBefore = { unit: 0, half: 0, quarter: 0, yard: 0, bundle: 0 };
+      let inventoryBefore = { unit: 0, half: 0, quarter: 0, yard: 0, bundle: 0 };
+      if (hasStoreSide) {
+        const storeSnap = await getDoc(doc(db, 'store_items', inc.storeItemId));
+        if (!storeSnap.exists()) throw new Error('Store source item no longer exists. Refresh and retry.');
+        const sd = storeSnap.data() || {};
+        storeBefore = { unit: Number(sd.unitQty)||0, half: Number(sd.halfQty)||0, quarter: Number(sd.quarterQty)||0, pack: Number(sd.packQty)||0, yard: Number(sd.yardQty)||0, bundle: Number(sd.bundleQty)||0, unitCost:Number(sd.unitCost)||0, halfCost:Number(sd.halfCost)||0, quarterCost:Number(sd.quarterCost)||0, packCost:Number(sd.packCost)||0, yardCost:Number(sd.yardCost)||0, bundleCost:Number(sd.bundleCost)||0 };
+      }
+      const transferPackSize = Number(inc.packSize) || 12;
+      const sourceBaseQty = itemType === 'fashion'
+        ? Number(allocation.unit || 0) + Number(allocation.half || 0) * 0.5 + Number(allocation.quarter || 0) * 0.25
+        : itemType === 'pack_bundle'
+          ? Number(allocation.unit || 0) + Number(allocation.pack || 0) * transferPackSize
+          : Number(allocation.unit || 0);
+      const sourceUsesBaseUnits = hasStoreSide && !isMeasured && (inc.sourceStockBasis === 'unit_base' || ((itemType === 'fashion' || itemType === 'pack_bundle') && storeBefore.unit >= sourceBaseQty));
+      if (hasStoreSide && !isMeasured) {
+        const sourceSufficient = sourceUsesBaseUnits
+          ? sourceBaseQty > 0 && sourceBaseQty <= storeBefore.unit
+          : allocation.unit <= storeBefore.unit && allocation.half <= storeBefore.half && allocation.quarter <= storeBefore.quarter && allocation.pack <= storeBefore.pack && allocation.bundle <= storeBefore.bundle;
+        if (!sourceSufficient) throw new Error('Insufficient Store stock. Required base units: ' + sourceBaseQty + '; available Store units: ' + storeBefore.unit + '. Refresh and review the transfer.');
+      }
       if (inc.targetInventoryId) {
-        // Update existing
+        const invSnap = await getDoc(doc(db, 'stock_items', inc.targetInventoryId));
+        if (!invSnap.exists()) throw new Error('Target Inventory item no longer exists. Refresh and retry.');
+        const idata = invSnap.data() || {};
+        inventoryBefore = { unit: Number(idata.unitQty)||0, half: Number(idata.halfQty)||0, quarter: Number(idata.quarterQty)||0, pack: Number(idata.packQty)||0, yard: Number(idata.yardQty)||0, bundle: Number(idata.bundleQty)||0, unitCost:Number(idata.unitCost)||0, halfCost:Number(idata.halfCost)||0, quarterCost:Number(idata.quarterCost)||0, packCost:Number(idata.packCost)||0, yardCost:Number(idata.yardCost)||0, bundleCost:Number(idata.bundleCost)||0 };
+      }
+
+      const packPieceQtyForCost = itemType === 'pack_bundle' ? allocation.pack * transferPackSize : 0;
+      const inventoryUnitIncomingForCost = allocation.unit + packPieceQtyForCost;
+      const sourceBaseCost = storeBefore ? storeBefore.unitCost : 0;
+      let transferCostAmount = 0;
+      let transferCostKnown = false;
+      let transferCostComplete = false;
+      if (hasStoreSide && !isMeasured) {
+        if (sourceUsesBaseUnits) {
+          transferCostAmount = sourceBaseQty * sourceBaseCost;
+          transferCostKnown = sourceBaseQty > 0 && sourceBaseCost > 0;
+          transferCostComplete = transferCostKnown;
+        } else {
+          transferCostAmount = allocation.unit * storeBefore.unitCost + allocation.half * storeBefore.halfCost + allocation.quarter * storeBefore.quarterCost + allocation.pack * storeBefore.packCost + allocation.bundle * storeBefore.bundleCost;
+          transferCostKnown = transferCostAmount > 0 && (!allocation.unit || storeBefore.unitCost > 0) && (!allocation.half || storeBefore.halfCost > 0) && (!allocation.quarter || storeBefore.quarterCost > 0) && (!allocation.pack || storeBefore.packCost > 0) && (!allocation.bundle || storeBefore.bundleCost > 0);
+          transferCostComplete = transferCostKnown;
+        }
+      } else if (hasStoreSide && isMeasured) {
+        transferCostAmount = allocation.yard * storeBefore.yardCost + allocation.bundle * storeBefore.bundleCost;
+        transferCostKnown = transferCostAmount > 0 && (!allocation.yard || storeBefore.yardCost > 0) && (!allocation.bundle || storeBefore.bundleCost > 0);
+        transferCostComplete = transferCostKnown;
+      }
+      const transferCostPools = [
+        { qty: inventoryUnitIncomingForCost, existingQty: inventoryBefore.unit, existingCost: inventoryBefore.unitCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost : (storeBefore ? storeBefore.unitCost : 0), field: 'unitCost' },
+        { qty: allocation.half, existingQty: inventoryBefore.half, existingCost: inventoryBefore.halfCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * 0.5 : (storeBefore ? storeBefore.halfCost : 0), field: 'halfCost' },
+        { qty: allocation.quarter, existingQty: inventoryBefore.quarter, existingCost: inventoryBefore.quarterCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * 0.25 : (storeBefore ? storeBefore.quarterCost : 0), field: 'quarterCost' },
+        { qty: allocation.pack, existingQty: inventoryBefore.pack, existingCost: inventoryBefore.packCost, incomingCost: sourceUsesBaseUnits ? sourceBaseCost * transferPackSize : (storeBefore ? storeBefore.packCost : 0), field: 'packCost' },
+        { qty: allocation.yard, existingQty: inventoryBefore.yard, existingCost: inventoryBefore.yardCost, incomingCost: storeBefore ? storeBefore.yardCost : 0, field: 'yardCost' },
+        { qty: allocation.bundle, existingQty: inventoryBefore.bundle, existingCost: inventoryBefore.bundleCost, incomingCost: storeBefore ? storeBefore.bundleCost : 0, field: 'bundleCost' }
+      ];
+      const transferCostUpdates = {};
+      transferCostPools.forEach(function(pool) {
+        if (pool.qty <= 0) return;
+        if (pool.incomingCost <= 0) { transferCostComplete = false; return; }
+        const average = calculateWeightedAverageCost(pool.existingQty, pool.existingCost, pool.qty, pool.incomingCost);
+        if (average === null || average === undefined) { transferCostComplete = false; return; }
+        transferCostUpdates[pool.field] = average;
+      });
+
+      // 1. Deduct only the matching Store pool(s) for an actual Store transfer.
+      if (hasStoreSide) {
+        const storeChanges = { updatedAt: serverTimestamp() };
+        if (isMeasured) {
+          if (allocation.yard) storeChanges.yardQty = increment(-allocation.yard);
+          if (allocation.bundle) storeChanges.bundleQty = increment(-allocation.bundle);
+        } else if (sourceUsesBaseUnits) {
+          if (sourceBaseQty) storeChanges.unitQty = increment(-sourceBaseQty);
+        } else {
+          if (allocation.unit) storeChanges.unitQty = increment(-allocation.unit);
+          if (allocation.half) storeChanges.halfQty = increment(-allocation.half);
+          if (allocation.quarter) storeChanges.quarterQty = increment(-allocation.quarter);
+          if (allocation.pack) storeChanges.packQty = increment(-allocation.pack);
+          if (allocation.bundle) storeChanges.bundleQty = increment(-allocation.bundle);
+        }
+        batch.update(doc(db, 'store_items', inc.storeItemId), storeChanges);
+      }
+
+      // 2. Create or update the Inventory item.
+      let inventoryItemId;
+      if (inc.targetInventoryId) {
         inventoryItemId = inc.targetInventoryId;
-        const updates = { updatedAt: serverTimestamp() };
-        if (inc.allocation && inc.allocation.unit) updates.unitQty = increment(inc.allocation.unit);
-        if (inc.allocation && inc.allocation.half) updates.halfQty = increment(inc.allocation.half);
-        if (inc.allocation && inc.allocation.quarter) updates.quarterQty = increment(inc.allocation.quarter);
-        if (inc.allocation && inc.allocation.pack) updates.packQty = increment(inc.allocation.pack);
-        if (inc.allocation && inc.allocation.bundle) updates.bundleQty = increment(inc.allocation.bundle);
+        const updates = Object.assign({ updatedAt: serverTimestamp(), costMethod: 'perpetual_weighted_average', costValuationStatus: transferCostComplete ? 'valued' : 'needs_valuation' }, transferCostUpdates);
+        if (isMeasured) {
+          updates.measuredSubType = 'independent';
+          if (allocation.yard) updates.yardQty = increment(allocation.yard);
+          if (allocation.bundle) updates.bundleQty = increment(allocation.bundle);
+          if (Number(prices.unit) > 0) updates.pricePerYard = Number(prices.unit);
+          if (Number(prices.bundle) > 0) updates.bundlePrice = Number(prices.bundle);
+        } else {
+          if (allocation.unit) updates.unitQty = increment(allocation.unit);
+          if (allocation.half) updates.halfQty = increment(allocation.half);
+          if (allocation.quarter) updates.quarterQty = increment(allocation.quarter);
+          if (allocation.pack) updates.packQty = increment(allocation.pack);
+          if (allocation.bundle) updates.bundleQty = increment(allocation.bundle);
+          if (Number(prices.unit) > 0) updates.unitPrice = Number(prices.unit);
+          if (Number(prices.half) > 0) updates.halfPrice = Number(prices.half);
+          if (Number(prices.quarter) > 0) updates.quarterPrice = Number(prices.quarter);
+          if (Number(prices.pack) > 0) updates.packPrice = Number(prices.pack);
+        }
         batch.update(doc(db, 'stock_items', inc.targetInventoryId), updates);
       } else {
-        // Create new
         const inventoryRef = doc(collection(db, 'stock_items'));
         inventoryItemId = inventoryRef.id;
         const newItem = {
           name: inc.targetInventoryName || inc.storeItemName,
           category: inc.newInventoryCategory || inc.storeItemCategory || 'other',
-          itemType: inc.inventoryItemType || 'general',
-          unitQty: (inc.allocation && inc.allocation.unit) || 0,
-          halfQty: (inc.allocation && inc.allocation.half) || 0,
-          quarterQty: (inc.allocation && inc.allocation.quarter) || 0,
-          unitPrice: (inc.prices && inc.prices.unit) || 0,
-          halfPrice: (inc.prices && inc.prices.half) || 0,
-          quarterPrice: (inc.prices && inc.prices.quarter) || 0,
+          itemType: itemType,
+          unitQty: isMeasured ? 0 : allocation.unit,
+          halfQty: allocation.half,
+          quarterQty: allocation.quarter,
+          unitPrice: Number(prices.unit) || 0,
+          halfPrice: Number(prices.half) || 0,
+          quarterPrice: Number(prices.quarter) || 0,
           packSize: inc.packSize || 12,
-          packPrice: (inc.prices && inc.prices.pack) || 0,
-          packQty: (inc.allocation && inc.allocation.pack) || 0,
-          bundleSize: inc.bundleSize || 50,
-          bundlePrice: (inc.prices && inc.prices.bundle) || 0,
-          bundleQty: (inc.allocation && inc.allocation.bundle) || 0,
+          packPrice: Number(prices.pack) || 0,
+          packQty: allocation.pack,
+          bundleSize: isMeasured ? null : (inc.bundleSize || 50),
+          bundlePrice: Number(prices.bundle) || 0,
+          bundleQty: allocation.bundle,
+          unitCost: storeBefore ? storeBefore.unitCost : 0, halfCost: storeBefore ? storeBefore.halfCost : 0, quarterCost: storeBefore ? storeBefore.quarterCost : 0, packCost: storeBefore ? storeBefore.packCost : 0, yardCost: storeBefore ? storeBefore.yardCost : 0, bundleCost: storeBefore ? storeBefore.bundleCost : 0,
+          costMethod: 'perpetual_weighted_average', costValuationStatus: transferCostComplete ? 'valued' : 'needs_valuation',
           threshold: 10,
           status: 'available',
-          initialUnitQty: (inc.allocation && inc.allocation.unit) || 0,
-          initialHalfQty: (inc.allocation && inc.allocation.half) || 0,
-          initialQuarterQty: (inc.allocation && inc.allocation.quarter) || 0,
+          initialUnitQty: isMeasured ? 0 : allocation.unit,
+          initialHalfQty: allocation.half,
+          initialQuarterQty: allocation.quarter,
+          initialPack: allocation.pack, initialBundle: isMeasured ? allocation.bundle : allocation.bundle,
           createdBy: currentUser.uid,
           createdByName: userData.fullName,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         };
-        if (inc.inventoryItemType === 'measured') {
-          newItem.measuredSubType = inc.measuredSubType || 'yard';
-          newItem.measureUnit = newItem.measuredSubType;
-          if (inc.measuredSubType === 'yard') {
-            newItem.yardQty = (inc.allocation && inc.allocation.unit) || 0;
-            newItem.pricePerYard = (inc.prices && inc.prices.unit) || 0;
-          } else {
-            newItem.bundleQty = (inc.allocation && inc.allocation.bundle) || 0;
-            newItem.bundlePrice = (inc.prices && inc.prices.bundle) || 0;
-          }
+        if (isMeasured) {
+          newItem.measuredSubType = 'independent';
+          newItem.measureUnit = 'independent';
+          newItem.yardQty = allocation.yard;
+          newItem.bundleQty = allocation.bundle;
+          newItem.initialYard = allocation.yard;
+          newItem.initialBundle = allocation.bundle;
+          newItem.pricePerYard = Number(prices.unit) || 0;
         }
         batch.set(inventoryRef, newItem);
       }
-      
-      // 4. Store movement (outgoing)
-      const storeMovRef = doc(collection(db, 'stock_movements'));
-      batch.set(storeMovRef, {
-        itemId: inc.storeItemId,
-        itemName: inc.storeItemName,
-        movementType: 'incoming_transfer',
-        change: { unit: -(inc.totalPieces || 0) },
-        reference: 'Transfer to Inventory → ' + (inc.targetInventoryName || inc.storeItemName) + ' | Approved by ' + (userData?.fullName || 'Admin'),
-        performedBy: currentUser.uid,
-        performedByName: userData?.fullName || 'Admin',
-        performedAt: serverTimestamp(),
-        storeItemId: inc.storeItemId,
-        storeItemName: inc.storeItemName
-      });
-      
-      // 5. Inventory movement (incoming)
+
+      // 3. Store movement records only when stock was actually transferred from Store.
+      if (hasStoreSide) {
+        const storeMovRef = doc(collection(db, 'stock_movements'));
+        batch.set(storeMovRef, Object.assign({}, linkAccountingMovement({
+          itemId: inc.storeItemId, itemName: inc.storeItemName, movementType: 'incoming_transfer',
+          change: isMeasured ? { yard: -allocation.yard, bundle: -allocation.bundle } : (sourceUsesBaseUnits ? { unit: -sourceBaseQty } : { unit: -allocation.unit, half: -allocation.half, quarter: -allocation.quarter, pack: -allocation.pack, bundle: -allocation.bundle }),
+          beforeUnit: storeBefore.unit, afterUnit: storeBefore.unit - (sourceUsesBaseUnits ? sourceBaseQty : allocation.unit),
+          beforeHalf: storeBefore.half, afterHalf: storeBefore.half - (sourceUsesBaseUnits ? 0 : allocation.half),
+          beforeQuarter: storeBefore.quarter, afterQuarter: storeBefore.quarter - (sourceUsesBaseUnits ? 0 : allocation.quarter),
+          beforeYard: storeBefore.yard, afterYard: storeBefore.yard - allocation.yard,
+          beforeBundle: storeBefore.bundle, afterBundle: storeBefore.bundle - allocation.bundle,
+          reference: 'Transfer to Inventory → ' + (inc.targetInventoryName || inc.storeItemName) + ' | Approved by ' + (userData?.fullName || 'Admin'),
+          performedBy: currentUser.uid, performedByName: userData?.fullName || 'Admin',
+          storeItemId: inc.storeItemId, storeItemName: inc.storeItemName
+        }, approvalTransactionId, 'store_transfer', 'store', 'inventory'), { performedAt: serverTimestamp() }));
+      }
+
+      // 4. Inventory movement retains separate Yard and Bundle deltas.
       const invMovRef = doc(collection(db, 'stock_movements'));
-      batch.set(invMovRef, {
+      batch.set(invMovRef, Object.assign({}, linkAccountingMovement({
         itemId: inventoryItemId,
         itemName: inc.targetInventoryName || inc.storeItemName,
+        itemType: itemType,
         movementType: 'add',
-        change: {
-          unit: (inc.allocation && inc.allocation.unit) || 0,
-          half: (inc.allocation && inc.allocation.half) || 0,
-          quarter: (inc.allocation && inc.allocation.quarter) || 0
+        change: isMeasured ? { yard: allocation.yard, bundle: allocation.bundle } : {
+          unit: allocation.unit, half: allocation.half, quarter: allocation.quarter, pack: allocation.pack, bundle: allocation.bundle
         },
-        reference: 'Store Transfer - ' + inc.storeItemName + ' | ' + inc.totalPieces + ' units | Approved via Approvals by ' + (userData?.fullName || 'Admin'),
+        beforeUnit: inventoryBefore.unit, afterUnit: inventoryBefore.unit + allocation.unit + (itemType === 'pack_bundle' ? allocation.pack * (inc.packSize || 12) : 0),
+        beforeHalf: inventoryBefore.half, afterHalf: inventoryBefore.half + allocation.half,
+        beforeQuarter: inventoryBefore.quarter, afterQuarter: inventoryBefore.quarter + allocation.quarter,
+        beforeYard: inventoryBefore.yard, afterYard: inventoryBefore.yard + allocation.yard,
+        beforeBundle: inventoryBefore.bundle, afterBundle: inventoryBefore.bundle + allocation.bundle,
+        changeYard: isMeasured ? allocation.yard : 0,
+        changeBundle: isMeasured ? allocation.bundle : 0,
+        reference: isMeasured
+          ? 'Store Transfer - ' + inc.storeItemName + ' | Yard ' + allocation.yard + ', Bundle ' + allocation.bundle + ' | Approved via Approvals'
+          : 'Store Transfer - ' + inc.storeItemName + ' | ' + (inc.totalPieces || 0) + ' units | Approved via Approvals by ' + (userData?.fullName || 'Admin'),
         performedBy: currentUser.uid,
         performedByName: userData?.fullName || 'Admin',
         performedAt: serverTimestamp(),
-        storeItemId: inc.storeItemId,
-        storeItemName: inc.storeItemName,
-        note: 'Approved from Approvals Center. ' + inc.totalPieces + ' total units transferred.'
-      });
-      
+        storeItemId: inc.storeItemId || null,
+        storeItemName: inc.storeItemName || '',
+        note: isMeasured
+          ? 'Approved from Approvals Center. Yard: ' + allocation.yard + '; Bundle: ' + allocation.bundle + '. Independent pools; no conversion.'
+          : 'Approved from Approvals Center. ' + (inc.totalPieces || 0) + ' total units transferred.'
+      }, approvalTransactionId, hasStoreSide ? 'store_transfer' : 'purchase_receipt', hasStoreSide ? 'store' : 'supplier', 'inventory'), { performedAt: serverTimestamp() }));
+
+      batch.set(doc(db, 'business_transactions', approvalTransactionId), accountingTransactionDocument({
+        transactionId: approvalTransactionId, transactionType: hasStoreSide ? 'store_transfer' : 'purchase_receipt',
+        status: 'completed', sourcePage: 'approvals.html', sourceCollection: 'incoming_inventory', sourceDocumentId: incomingId,
+        reference: inc.targetInventoryName || inc.storeItemName, amount: hasStoreSide && transferCostComplete ? transferCostAmount : 0, expenseAmount: 0,
+        costAmount: hasStoreSide && transferCostComplete ? transferCostAmount : 0, costValuationComplete: hasStoreSide && transferCostComplete,
+        items: [{ itemId: inventoryItemId, itemName: inc.targetInventoryName || inc.storeItemName, quantity: inc.totalPieces || 0, allocation: allocation, baseUnitQuantity: sourceBaseQty, transferCost: transferCostComplete ? transferCostAmount : 0 }],
+        locations: hasStoreSide ? ['store','inventory'] : ['supplier','inventory'],
+        performedBy: currentUser.uid, performedByName: userData?.fullName || 'Admin',
+        parentTransactionId: inc.parentTransactionId || null, sourceSnapshot: inc,
+        note: hasStoreSide ? 'Approved Store-to-Inventory transfer.' : 'Purchase receipt approved into Inventory; monetary cost requires purchase cost details.', serverTimestamp
+      }));
+
+      // The immutable business transaction stores the incoming source snapshot.
+      // 5. Remove the pending request in the same atomic batch.
+      batch.delete(doc(db, 'incoming_inventory', incomingId));
       await batch.commit();
-      
-      await logAudit('approve_incoming', 'Approved incoming: ' + inc.storeItemName + ' → ' + (inc.targetInventoryName || inc.storeItemName) + ' | ' + inc.totalPieces + ' units');
-      showToast('Incoming transfer approved! Inventory updated. ✅', 'success');
+
+      await logAudit('approve_incoming', 'Approved incoming: ' + inc.storeItemName + ' → ' + (inc.targetInventoryName || inc.storeItemName) + ' | ' + (isMeasured ? 'Yard ' + allocation.yard + ', Bundle ' + allocation.bundle : (inc.totalPieces || 0) + ' units'));
+      showToast(isMeasured ? 'Incoming transfer approved! Yard and Bundle stock updated independently. ✅' : 'Incoming transfer approved! Inventory updated. ✅', 'success');
     } catch (e) {
       console.error('Approve incoming failed:', e);
       showToast('Failed: ' + e.message, 'error');
@@ -831,5 +984,7 @@
   
   window.addEventListener('beforeunload', cleanup);
 </script>
+
+<script type="module" src="omo-global-theme.js"></script>
 </body>
 </html>
