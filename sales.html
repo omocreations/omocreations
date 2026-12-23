@@ -470,6 +470,8 @@
 
   let currentUser = null, userData = null, unsubscribes = [];
   let allSales = [], allReturns = [], allCustomers = [], allStockItems = [], allStoreItems = [];
+  let salesVisibleLimit = 20;
+  const SALES_PAGE_SIZE = 20;
   let regularServerSales = [], wholesaleServerSales = [];
   let selectedPayment = 'cash', customerType = 'existing';
   let statsRevealed = false, selectedReturnAction = 'refund';
@@ -2517,7 +2519,7 @@ function buildSidebarOriginal() {
     var searchInput = safeGetEl('salesSearchInput');
     var search = (searchInput && searchInput.value || '').toLowerCase();
     var filtered = allSales.slice();
-    if (search) filtered = filtered.filter(function(s) { return (s.customerName || '').toLowerCase().indexOf(search) !== -1 || (s.customerPhone || '').toLowerCase().indexOf(search) !== -1 || (s.receiptNumber || '').toLowerCase().indexOf(search) !== -1; });
+    if (search) { salesVisibleLimit = SALES_PAGE_SIZE; filtered = filtered.filter(function(s) { return (s.customerName || '').toLowerCase().indexOf(search) !== -1 || (s.customerPhone || '').toLowerCase().indexOf(search) !== -1 || (s.receiptNumber || '').toLowerCase().indexOf(search) !== -1; }); }
     if (filtered.length === 0) { tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><i class="fas fa-cash-register"></i><p>No sales found</p></div></td></tr>'; updateStats(); return; }
     filtered.sort(function(a, b) {
       var aTime = 0, bTime = 0;
@@ -2533,7 +2535,9 @@ function buildSidebarOriginal() {
       }
       return bTime - aTime;
     });
-    tbody.innerHTML = '';
+    var totalFilteredCount = filtered.length;
+    filtered = filtered.slice(0, salesVisibleLimit);
+    var renderedRows = '';
     filtered.forEach(function(s) {
       var isReturned = s.status === 'returned';
       var isPartiallyReturned = s.partiallyReturned || (returnHistory[s.id || s._localId] && returnHistory[s.id || s._localId].totalReturned > 0);
@@ -2554,10 +2558,19 @@ function buildSidebarOriginal() {
       
       var saleIdentifier = (s.id || s._localId || '').replace(/'/g, "\\'");
       
-      tbody.innerHTML += '<tr class="' + rowClass + '"><td>' + formatTime(s.createdAt) + '</td><td><span class="badge badge-info">' + (s.receiptNumber || 'N/A') + '</span></td><td style="cursor:pointer;color:var(--primary);font-weight:600;">' + escapeHtml(s.customerName || 'Walk-in') + newCustomerBadge + borrowBadge + '</td><td>' + escapeHtml(s.customerPhone || '-') + '</td><td>' + (s.items ? s.items.length : 0) + ' items</td><td><strong>' + (isReturned ? '-' : '') + formatCurrency(safeNumber(s.totalAmount, 0)) + '</strong></td><td><span class="badge badge-success">' + escapeHtml(s.paymentMethod || 'cash') + '</span></td><td>' + typeBadge + '</td><td>' + statusBadge + '</td><td><div style="display:flex;gap:4px;"><button class="btn btn-sm btn-outline" onclick="viewReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-receipt"></i></button><button class="btn btn-sm btn-outline" onclick="printReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-print"></i></button>' + (hasBorrowed ? '<button class="btn btn-sm btn-outline" onclick="viewCompanyRecord(\'' + saleIdentifier + '\')" title="Wholesale stock sources" style="color:var(--warning);border-color:var(--warning);"><i class="fas fa-building"></i></button>' : '') + (!isReturned && !isWholesale && !isExchange ? '<button class="btn btn-sm btn-warning" onclick="openReturnPage(\'' + saleIdentifier + '\')"><i class="fas fa-undo"></i></button>' : '') + '</div></td></tr>';
+      renderedRows += '<tr class="' + rowClass + '"><td>' + formatTime(s.createdAt) + '</td><td><span class="badge badge-info">' + (s.receiptNumber || 'N/A') + '</span></td><td style="cursor:pointer;color:var(--primary);font-weight:600;">' + escapeHtml(s.customerName || 'Walk-in') + newCustomerBadge + borrowBadge + '</td><td>' + escapeHtml(s.customerPhone || '-') + '</td><td>' + (s.items ? s.items.length : 0) + ' items</td><td><strong>' + (isReturned ? '-' : '') + formatCurrency(safeNumber(s.totalAmount, 0)) + '</strong></td><td><span class="badge badge-success">' + escapeHtml(s.paymentMethod || 'cash') + '</span></td><td>' + typeBadge + '</td><td>' + statusBadge + '</td><td><div style="display:flex;gap:4px;"><button class="btn btn-sm btn-outline" onclick="viewReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-receipt"></i></button><button class="btn btn-sm btn-outline" onclick="printReceipt(\'' + saleIdentifier + '\')"><i class="fas fa-print"></i></button>' + (hasBorrowed ? '<button class="btn btn-sm btn-outline" onclick="viewCompanyRecord(\'' + saleIdentifier + '\')" title="Wholesale stock sources" style="color:var(--warning);border-color:var(--warning);"><i class="fas fa-building"></i></button>' : '') + (!isReturned && !isWholesale && !isExchange ? '<button class="btn btn-sm btn-warning" onclick="openReturnPage(\'' + saleIdentifier + '\')"><i class="fas fa-undo"></i></button>' : '') + '</div></td></tr>';
     });
+    if (totalFilteredCount > filtered.length) {
+      renderedRows += '<tr class="sales-load-more-row"><td colspan="10" style="text-align:center;padding:16px;"><button type="button" class="btn btn-outline" onclick="window.loadMoreSales()">Load More (' + Math.min(SALES_PAGE_SIZE, totalFilteredCount - filtered.length) + ' more of ' + totalFilteredCount + ')</button></td></tr>';
+    }
+    tbody.innerHTML = renderedRows;
     updateStats();
   }
+
+  window.loadMoreSales = function() {
+    salesVisibleLimit += SALES_PAGE_SIZE;
+    renderSales();
+  };
 
   function generateQRData(sale) {
     var data = {
@@ -5085,6 +5098,7 @@ function buildSidebarOriginal() {
   };
   
   window.refreshData = function() { 
+    salesVisibleLimit = SALES_PAGE_SIZE;
     loadSales(); 
     logAudit('data_refreshed', 'Sales data refreshed');
     showToast('Refreshed', 'success'); 
@@ -5095,6 +5109,7 @@ function buildSidebarOriginal() {
     var searchTimeout;
     searchInput.addEventListener('input', function() {
       clearTimeout(searchTimeout);
+      salesVisibleLimit = SALES_PAGE_SIZE;
       searchTimeout = setTimeout(renderSales, 300);
     });
   }
